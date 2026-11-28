@@ -668,6 +668,8 @@ void matchload_skillz(bool back, int goal, int level) {
 
   claw_autoclose(7000);
   chassis.pid_odom_ptp_set({{60, -61}, fwd, 40}, false);
+  pros::delay(400);  
+  chassis.odom_x_set(distReset.left(chassis.odom_x_get()));
   chassis.pid_wait();
   pros::delay(500);
   chassis.pid_odom_ptp_set({{58, -41}, rev, 40}, false);  // 60
@@ -713,7 +715,7 @@ void matchload_skillz(bool back, int goal, int level) {
     chassis.pid_turn_set({32, -39}, rev, 60);
     chassis.pid_wait();
     if (level != 0) lift.waitUntilCompletion(4000);
-    chassis.pid_drive_set(-28, 100);
+    chassis.pid_drive_set(-28, 50);
     chassis.pid_wait();
     release_pin();  
     lift.setHeight(-10);
@@ -762,7 +764,7 @@ void skillz() {
   lift.setPivot(295);
   // chassis.pid_odom_ptp_set({{14.9, -48.5}, fwd, 90}, false);
   // chassis.pid_wait_quick();
-  chassis.pid_odom_ptp_set({{0, -50.4}, fwd, 100, 70}, false);
+  chassis.pid_odom_ptp_set({{0, -50.8}, fwd, 100, 70}, false);
   chassis.pid_wait_quick_chain(5);
   chassis.pid_drive_set(12.5, 127, false, true, 90);
   chassis.pid_wait();
@@ -777,17 +779,17 @@ void skillz() {
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
 
-  chassis.pid_turn_set({18.5, -32.5}, fwd, 127); //18.5
+  chassis.pid_turn_set({19.3, -32.5}, fwd, 127); //18.5
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{18.8, -32.5}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{19.3, -32.5}, fwd, 40}, false);
   chassis.pid_wait();
   pros::delay(750);
   lift.set(Lift::LEVEL_1);
   chassis.pid_turn_set({24, -48}, fwd, 127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(12, 70, false);
+  chassis.pid_drive_set(12.5, 70, false);
   chassis.pid_wait();
   lift.score();
   // claw.set(true);
@@ -826,6 +828,7 @@ void skillz() {
   std::cout << chassis.odom_x_get() << ", " << chassis.odom_y_get() << ", " << chassis.odom_theta_get() << std::endl;
   matchload_skillz(true, 1, 3);
   matchload_skillz(true,1,4);
+  matchload_skillz(true, 1, 5);
 }
 
 void sawpKinda() {
