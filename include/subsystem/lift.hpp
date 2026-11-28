@@ -110,7 +110,7 @@ class Lift {
   int homePrintCounter = 0;
 
   // Score
-  double scoreDrop = 600;       // degrees, same units as the heights below
+  double scoreDrop = 800;       // degrees, same units as the heights below
   int scoreDropSpeed = 60;      // max power going down during SCORE - lowerSpeed is 80  (PLACEHOLDER)
   double scoreRise = 0;         // degrees it goes back up after letting go - 0 holds where it let go
   int scoreReleaseTime = 200;   // ms  (PLACEHOLDER)
@@ -137,7 +137,7 @@ class Lift {
 
   // Back Heights (Levels 2-5)
   double BACK_LEVEL_2_HEIGHT = 0;
-  double BACK_LEVEL_3_HEIGHT = 990.8;
+  double BACK_LEVEL_3_HEIGHT = 1390.8;
   double BACK_LEVEL_4_HEIGHT = 2333.8;
   double BACK_LEVEL_5_HEIGHT = 3462.8;
 
