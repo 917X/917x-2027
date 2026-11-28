@@ -139,7 +139,7 @@ class Lift {
   double BACK_LEVEL_2_HEIGHT = 0;
   double BACK_LEVEL_3_HEIGHT = 990.8;
   double BACK_LEVEL_4_HEIGHT = 2333.8;
-  double BACK_LEVEL_5_HEIGHT = 3362.8;
+  double BACK_LEVEL_5_HEIGHT = 3462.8;
 
   // The lift never drives past these.  HOMING ignores them - it has to go below the old zero.
   double MIN_POSITION = -10;    // just under ZERO_HEIGHT, so raw down stops before the string re-winds

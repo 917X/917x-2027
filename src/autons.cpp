@@ -667,12 +667,12 @@ void matchload_skillz(bool back, int goal, int level) {
   std::cout << chassis.odom_x_get() << ", " << chassis.odom_y_get() << ", " << chassis.odom_theta_get() << std::endl;
 
   claw_autoclose(7000);
-  chassis.pid_odom_ptp_set({{60, -61}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{60.2, -61}, fwd, 40}, false);
   pros::delay(400);  
   chassis.odom_x_set(distReset.left(chassis.odom_x_get()));
   chassis.pid_wait();
   pros::delay(500);
-  chassis.pid_odom_ptp_set({{58, -41}, rev, 40}, false);  // 60
+  chassis.pid_odom_ptp_set({{58, -42}, rev, 40}, false);  // 60
   chassis.pid_wait();
 
   // Move lift to requested level
@@ -704,6 +704,7 @@ void matchload_skillz(bool back, int goal, int level) {
       pros::delay(200);
       lift.pivotSpeed = 127;
     } else {
+      pros::delay(500);
       lift.score();
       lift.waitUntilCompletion(1000);
     }
@@ -712,7 +713,7 @@ void matchload_skillz(bool back, int goal, int level) {
   if (goal == 1) {
     // 1st goal - BACK (front defaults here)
     set_target_level(true);
-    chassis.pid_turn_set({32, -39}, rev, 60);
+    chassis.pid_turn_set({32, -40}, rev, 60);
     chassis.pid_wait();
     if (level != 0) lift.waitUntilCompletion(4000);
     chassis.pid_drive_set(-28, 50);
@@ -734,10 +735,11 @@ void matchload_skillz(bool back, int goal, int level) {
   } else {
     // 2nd goal - FRONT
     set_target_level(false);
-    chassis.pid_turn_set({48, -32}, fwd, 60);
+    chassis.pid_turn_set({49.5, -32}, fwd, 60);
     chassis.pid_wait();
-    if (level != 0) lift.waitUntilCompletion(4000);
-    chassis.pid_odom_ptp_set({{48, -32}, fwd, 40}, true);
+    lift.setHeight(290);
+    lift.setPivot(295);
+    chassis.pid_odom_ptp_set({{49.5, -32}, fwd, 40}, true);
     chassis.pid_wait();
     release_pin();
   }
@@ -791,7 +793,7 @@ void skillz() {
   chassis.pid_turn_set({27.2, -48}, fwd, 127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(13.5, 70, false);
+  chassis.pid_drive_set(13.8, 70, false);
   chassis.pid_wait();
   lift.score();
   // claw.set(true);
@@ -811,7 +813,7 @@ void skillz() {
   pros::delay(200);
   lift.set(Lift::LEVEL_2);
 
-  chassis.pid_turn_set({31, -50.5}, fwd, 100);
+  chassis.pid_turn_set({31, -51}, fwd, 100);
   chassis.pid_wait();
   // chassis.pid_odom_ptp_set({{31, -49}, fwd, 70}, false);
   // chassis.pid_wait();
@@ -831,6 +833,8 @@ void skillz() {
   matchload_skillz(true, 1, 3);
   matchload_skillz(true,1,4);
   matchload_skillz(true, 1, 5);
+
+  matchload_skillz(false,2,0);
 }
 
 void sawpKinda() {
