@@ -655,7 +655,7 @@ void matchload_skillz(bool back, int goal, int level) {
   ez::drive_directions approach_dir = (dx * sin(theta_rad) + dy * cos(theta_rad)) >= 0 ? fwd : rev;
 
   
-  chassis.pid_odom_ptp_set({{60, -48}, approach_dir, 90}, false);
+  chassis.pid_odom_ptp_set({{60.4, -48}, approach_dir, 90}, false);
   lift.setHeight(-10);
   claw.set(true);
   chassis.pid_wait();
@@ -775,21 +775,23 @@ void skillz() {
   pros::delay(200);
   lift.pivotSpeed = 127;
 
+  chassis.odom_x_set(distReset.front(chassis.odom_x_get()));
+
   chassis.pid_drive_set(-8, 90, false);
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
 
-  chassis.pid_turn_set({19.3, -32.5}, fwd, 127); //18.5
+  chassis.pid_turn_set({22, -32.5}, fwd, 127); //18.5
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{19.3, -32.5}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{22, -32.5}, fwd, 40}, false);
   chassis.pid_wait();
   pros::delay(750);
   lift.set(Lift::LEVEL_1);
-  chassis.pid_turn_set({24, -48}, fwd, 127);
+  chassis.pid_turn_set({27.2, -48}, fwd, 127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(12.5, 70, false);
+  chassis.pid_drive_set(13, 70, false);
   chassis.pid_wait();
   lift.score();
   // claw.set(true);
@@ -800,10 +802,10 @@ void skillz() {
   lift.set(Lift::MATCHLOADING);
   claw.set(true); 
 
-  chassis.pid_turn_set({46.3, -47.2}, fwd, 127);
+  chassis.pid_turn_set({47.8, -46}, fwd, 127);
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_2);
-  chassis.pid_odom_ptp_set({{46.3, -46.5}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{47.8, -46}, fwd, 40}, false);
   chassis.pid_wait();
   claw.set(false);
   pros::delay(200);
