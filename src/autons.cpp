@@ -781,37 +781,37 @@ void skillz() {
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
 
-  chassis.pid_turn_set({22, -32.5}, fwd, 127); //18.5
+  chassis.pid_turn_set({23, -32.5}, fwd, 127); //18.5
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{22, -32.5}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{23, -32.5}, fwd, 40}, false);
   chassis.pid_wait();
   pros::delay(750);
   lift.set(Lift::LEVEL_1);
   chassis.pid_turn_set({27.2, -48}, fwd, 127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(13, 70, false);
+  chassis.pid_drive_set(13.5, 70, false);
   chassis.pid_wait();
   lift.score();
   // claw.set(true);
   lift.waitUntilCompletion(1000);
-
+  chassis.odom_y_set(-distReset.front(-chassis.odom_y_get()));
   chassis.pid_drive_set(-8, 90, false);
   chassis.pid_wait();
   lift.set(Lift::MATCHLOADING);
   claw.set(true); 
 
-  chassis.pid_turn_set({47.8, -46}, fwd, 127);
+  chassis.pid_turn_set({47.8, -49}, fwd, 127);
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_2);
-  chassis.pid_odom_ptp_set({{47.8, -46}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{48.5, -49.5}, fwd, 40}, false);
   chassis.pid_wait();
   claw.set(false);
   pros::delay(200);
   lift.set(Lift::LEVEL_2);
 
-  chassis.pid_turn_set({31, -49}, fwd, 100);
+  chassis.pid_turn_set({31, -50.5}, fwd, 100);
   chassis.pid_wait();
   // chassis.pid_odom_ptp_set({{31, -49}, fwd, 70}, false);
   // chassis.pid_wait();
