@@ -704,7 +704,7 @@ void matchload_skillz(bool back, int goal, int level) {
   chassis.odom_x_set(distReset.left(chassis.odom_x_get()));
   chassis.pid_wait();
   pros::delay(500);
-  chassis.pid_odom_ptp_set({{58, -42}, rev, 40}, false);  // 60
+  chassis.pid_odom_ptp_set({{61, -42}, rev, 40}, false);  // 60
   chassis.pid_wait();
 
   // Move lift to requested level
@@ -757,7 +757,7 @@ void matchload_skillz(bool back, int goal, int level) {
     chassis.pid_turn_set({50.5, -31}, rev, 60);
     chassis.pid_wait();
     if (level != 0) lift.waitUntilCompletion(4000);
-    chassis.pid_drive_set(-17, 50);
+    chassis.pid_drive_set(-22, 50);
     chassis.pid_wait();
     release_pin();
     lift.setHeight(-10);
@@ -909,6 +909,22 @@ void skillz() {
   matchload_skillz(false, 2, 1);
   matchload_skillz(true, 2, 2);
   matchload_skillz(true, 2, 3);
+
+  chassis.pid_drive_set(13, 110, false);
+  chassis.pid_wait();
+  chassis.pid_turn_set({0, 67}, rev, 110);
+  chassis.pid_wait();
+  chassis.pid_odom_ptp_set({{67, 0}, rev, 110}, false);
+  chassis.pid_wait();
+  chassis.pid_turn_set(90, 110);
+  chassis.pid_wait();
+  chassis.pid_drive_set(5, 110, false);
+  chassis.pid_wait();
+  toggleMotor.move(127);
+  pros::delay(650);
+  toggleMotor.move(0);
+  chassis.pid_drive_set(-65, 127, false);
+  chassis.pid_wait();
 }
 
   /*

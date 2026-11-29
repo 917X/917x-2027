@@ -140,7 +140,7 @@ class Lift {
   // Back Heights (Levels 2-5)
   double BACK_LEVEL_2_HEIGHT = 0;
   double BACK_LEVEL_3_HEIGHT = 1390.8;
-  double BACK_LEVEL_4_HEIGHT = 2333.8;
+  double BACK_LEVEL_4_HEIGHT = 2383.8;
   double BACK_LEVEL_5_HEIGHT = 3462.8;
 
   // The lift never drives past these.  HOMING ignores them - it has to go below the old zero.
