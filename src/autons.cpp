@@ -687,7 +687,7 @@ void matchload_skillz(bool back, int goal, int level) {
   ez::drive_directions approach_dir = (dx * sin(theta_rad) + dy * cos(theta_rad)) >= 0 ? fwd : rev;
 
   
-  chassis.pid_odom_ptp_set({{60.4, -48}, approach_dir, 90}, false);
+  chassis.pid_odom_ptp_set({{61, -48}, approach_dir, 110}, false);
   lift.setHeight(-10);
   claw.set(true);
   chassis.pid_wait();
@@ -699,7 +699,7 @@ void matchload_skillz(bool back, int goal, int level) {
   std::cout << chassis.odom_x_get() << ", " << chassis.odom_y_get() << ", " << chassis.odom_theta_get() << std::endl;
 
   claw_autoclose(7000);
-  chassis.pid_odom_ptp_set({{60.2, -61}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{61, -61}, fwd, 40}, false);
   pros::delay(400);  
   chassis.odom_x_set(distReset.left(chassis.odom_x_get()));
   chassis.pid_wait();
@@ -754,10 +754,10 @@ void matchload_skillz(bool back, int goal, int level) {
   } else if (back) {
     // 2nd goal - BACK
     set_target_level(true);
-    chassis.pid_turn_set({48, -32}, rev, 60);
+    chassis.pid_turn_set({50.5, -31}, rev, 60);
     chassis.pid_wait();
     if (level != 0) lift.waitUntilCompletion(4000);
-    chassis.pid_odom_ptp_set({{48, -32}, rev, 40}, true);
+    chassis.pid_drive_set(-17, 50);
     chassis.pid_wait();
     release_pin();
     lift.setHeight(-10);
@@ -799,9 +799,9 @@ void skillz() {
   // chassis.pid_odom_ptp_set({{14.9, -48.5}, fwd, 90}, false);
   // chassis.pid_wait_quick();
   telemetry.step("drive to first goal");
-  chassis.pid_odom_ptp_set({{0, -50.8}, fwd, 100, 70}, false);
+  chassis.pid_odom_ptp_set({{0, -51.8}, fwd, 100, 70}, false);
   chassis.pid_wait_quick_chain(5);
-  chassis.pid_drive_set(12.5, 127, false, true, 90);
+  chassis.pid_drive_set(13.5, 127, false, true, 90);
   chassis.pid_wait();
   telemetry.step("release at first goal");
   lift.waitUntilCompletion(750);
@@ -819,19 +819,18 @@ void skillz() {
   chassis.pid_wait();
 
   telemetry.step("get pin (23, -34)");
-  chassis.pid_turn_set({23, -34}, fwd, 127); //18.5
-  chassis.pid_turn_set({23.5, -31.5}, fwd, 127); //18.5
+  chassis.pid_turn_set({24.5, -31.5}, fwd, 127); //18.5
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{23.5, -31.5}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{24.5, -31.5}, fwd, 40}, false);
   chassis.pid_wait();
   pros::delay(750);
   lift.set(Lift::LEVEL_1);
   telemetry.step("score LEVEL_1 (27.2, -48)");
-  chassis.pid_turn_set({27.2, -48}, fwd, 127);
+  chassis.pid_turn_set({27.7, -48}, fwd, 127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(13, 70, false);
+  chassis.pid_drive_set(16, 70, false);
   chassis.pid_wait();
   lift.score();
   // claw.set(true);
@@ -843,10 +842,10 @@ void skillz() {
   claw.set(true); 
 
   telemetry.step("get pin (47.8, -46)");
-  chassis.pid_turn_set({47.8, -46}, fwd, 127);
+  chassis.pid_turn_set({48.8, -47}, fwd, 127);
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_2);
-  chassis.pid_odom_ptp_set({{47.8, -46}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{48.8, -47}, fwd, 40}, false);
   chassis.pid_wait();
   claw.set(false);
   pros::delay(200);
@@ -857,7 +856,7 @@ void skillz() {
   chassis.pid_wait();
   // chassis.pid_odom_ptp_set({{31, -49}, fwd, 70}, false);
   // chassis.pid_wait();
-  chassis.pid_drive_set(20, 60, false);
+  chassis.pid_drive_set(24, 60, false);
   chassis.pid_wait();
   lift.waitUntilCompletion(1000);
   lift.score();
@@ -869,12 +868,47 @@ void skillz() {
   chassis.odom_x_set(distReset.back(chassis.odom_x_get()));
   std::cout << chassis.odom_x_get() << ", " << chassis.odom_y_get() << ", " << chassis.odom_theta_get() << std::endl;
   matchload_skillz(true, 1, 3);
-  matchload_skillz(true,1,4);
+  matchload_skillz(true, 1, 4);
   matchload_skillz(true, 1, 5);
 
-  matchload_skillz(false,2,0);
-  
-  //matchload_skillz(false,2,1);
+  // Matchload -> 2nd goal FRONT (hardcoded, lifts up ~300 to initial score height right after grabbing)
+  telemetry.step("matchload goal 2 front level 0");
+  chassis.pid_odom_ptp_set({{60.4, -50}, fwd, 90}, false);
+  lift.setHeight(-10);
+  claw.set(true);
+  chassis.pid_wait();
+
+  lift.set(Lift::MATCHLOADING);
+  chassis.pid_turn_set(180, 70);
+  chassis.pid_wait();
+  chassis.odom_x_set(distReset.left(chassis.odom_x_get()));
+  std::cout << chassis.odom_x_get() << ", " << chassis.odom_y_get() << ", " << chassis.odom_theta_get() << std::endl;
+
+  claw_autoclose(7000);
+  chassis.pid_odom_ptp_set({{60.2, -62}, fwd, 40}, false);
+  pros::delay(400);
+  chassis.odom_x_set(distReset.left(chassis.odom_x_get()));
+  chassis.pid_wait();
+  pros::delay(500);
+
+  // Lift up ~300 higher initially (same height/pivot as initial score)
+  lift.pivotSpeed = 60;
+
+  chassis.pid_odom_ptp_set({{58, -42}, rev, 40}, false);
+  chassis.pid_wait();
+  lift.setHeight(750);
+  lift.setPivot(270);
+
+  chassis.pid_turn_set({50.5, -31}, fwd, 60);
+  chassis.pid_wait();
+  chassis.pid_odom_ptp_set({{50.5, -31}, fwd, 40}, true);
+  chassis.pid_wait();
+  claw.set(true);
+  pros::delay(200);
+  lift.pivotSpeed = 127;
+  matchload_skillz(false, 2, 1);
+  matchload_skillz(true, 2, 2);
+  matchload_skillz(true, 2, 3);
 }
 
   /*

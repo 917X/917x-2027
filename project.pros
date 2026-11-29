@@ -399,7 +399,8 @@
       }
     },
     "upload_options": {
-      "description": "roboticsisez.com"
+      "description": "roboticsisez.com",
+      "slot": 2
     },
     "use_early_access": false
   }

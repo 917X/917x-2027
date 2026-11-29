@@ -205,6 +205,10 @@ void competition_initialize() {
 #define RUN_AUTON(fn) (telemetry.autonName(#fn), fn())
 
 void autonomous() {
+  lift.pivotRawPower = 0;                             // Clear manual pivot override if triggered via DOWN + B in opcontrol
+  lift.pivotManual = false;
+  if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN)
+    lift.set(Lift::ZERO);
   chassis.pid_targets_reset();                        // Resets PID targets to 0
   chassis.drive_imu_reset();                          // Reset gyro position to 0
   chassis.drive_sensor_reset();                       // Reset drive sensors to 0
@@ -247,9 +251,10 @@ void ez_screen_task() {
     if (!pros::competition::is_connected()) {
       ez::screen_print("x: " + util::to_string_with_precision(chassis.odom_x_get()) +
                            "\ny: " + util::to_string_with_precision(chassis.odom_y_get()) +
-                           "\na: " + util::to_string_with_precision(chassis.odom_theta_get()),
+                           "\na: " + util::to_string_with_precision(chassis.odom_theta_get()) +
+                           "\nlift: " + util::to_string_with_precision(liftRotation.get_position() / 100.0) +
+                           "\narm: " + util::to_string_with_precision(pivotRotation.get_position() / 100.0),
                        1);
-
     }
 
     // Remove all blank pages when connected to a comp switch
@@ -312,106 +317,9 @@ void ez_template_extras() {
  */
 void opcontrol() {
   chassis.drive_brake_set(pros::E_MOTOR_BRAKE_COAST);
-  // Don't reset lift.isBackMode here - opcontrol restarts after every disable / enable, and the
-  // lift would drive itself from back LEVEL_2-3 to the front.  The level buttons set the side.
-
-  // L1 / L2 tap tracking - see "Lift Levels" below
-  bool l1Last = false;
-  bool l2Last = false;
-  bool toggled = false;         // L1 + L2 already toggled - let go of both before the next toggle or tap
-  int pendingTap = 0;           // 1 = L1 waiting to go up a level, -1 = L2 waiting to go down, 0 = none
-  int tapTime = 0;              // ms the pending tap has waited
-  const int chordWindow = 100;  // ms a tap waits for the other button before it moves a level
 
   while (true) {
     ez_template_extras();
-    chassis.opcontrol_arcade_standard(ez::SPLIT);
-
-    if (controller.get_digital_new_press(DIGITAL_LEFT))
-      lift.driverScore();  // down driverScoreDrop, open the claw, then all the way down
-    if (controller.get_digital_new_press(DIGITAL_R2))
-      lift.score();
-
-    // Toggle motor
-    if (controller.get_digital(DIGITAL_R1)) {
-      // intake.set(Intake::OUTTAKE);
-      toggleMotor.move(60);
-    } else {
-      // intake.set(Intake::STOP);
-      toggleMotor.move(0);
-    }
-
-    // Lift Levels & Front/Back Toggle (L1 + L2)
-    // A tap waits until it's let go, or chordWindow ms, before moving a level.  If the other
-    // button comes down in that time it's a toggle instead, so the toggle never moves a level first.
-    bool l1 = controller.get_digital(DIGITAL_L1);
-    bool l2 = controller.get_digital(DIGITAL_L2);
-    if (l1 && l2) {
-      if (!toggled) lift.toggleFrontBack();
-      toggled = true;
-      pendingTap = 0;
-    } else if (!l1 && !l2) {
-      toggled = false;
-    }
-    if (!toggled) {
-      if (pendingTap != 0) {
-        tapTime += ez::util::DELAY_TIME;
-        bool held = pendingTap > 0 ? l1 : l2;
-        if (!held || tapTime >= chordWindow) {
-          if (pendingTap > 0) {
-            lift.levelUp();
-          } else {
-            lift.levelDown();
-          }
-          pendingTap = 0;
-        }
-      }
-      if (l1 && !l1Last) {
-        pendingTap = 1;
-        tapTime = 0;
-      } else if (l2 && !l2Last) {
-        pendingTap = -1;
-        tapTime = 0;
-      }
-    }
-    l1Last = l1;
-    l2Last = l2;
-
-    if (controller.get_digital_new_press(DIGITAL_UP))
-      lift.set(Lift::LOADING);
-
-    if (controller.get_digital_new_press(DIGITAL_A)) {
-      claw.set(true);
-      if (lift.state == Lift::MATCHLOADING) {
-        claw_autoclose(5000, true);
-      }
-      lift.set(Lift::MATCHLOADING);
-    }
-
-    // Raw Lift (X up / B down)
-    // Only set() on the change - set() drops the manual arm hold, so calling it every frame
-    // would make the arm spring back after RIGHT / DOWN while X or B is held
-    if (controller.get_digital(DIGITAL_X)) {
-      if (lift.state != Lift::RAW_UP) lift.set(Lift::RAW_UP);
-    } else if (controller.get_digital(DIGITAL_B) && !controller.get_digital(DIGITAL_DOWN)) {
-      if (lift.state != Lift::RAW_DOWN) lift.set(Lift::RAW_DOWN);
-    } else if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN) {
-      lift.set(Lift::RAW_HOLD);
-    }
-
-    // Manual Pivot (Hold to move, release to lock angle)
-    if (controller.get_digital(DIGITAL_RIGHT)) {
-      lift.pivotRawPower = -90;
-    } else if (controller.get_digital(DIGITAL_DOWN) && !controller.get_digital(DIGITAL_B)) {
-      lift.pivotRawPower = 90;
-    } else {
-      lift.pivotRawPower = 0;
-    }
-
-    // Claw Toggle
-    if (controller.get_digital_new_press(DIGITAL_Y)) {
-      claw.set(!claw.get());
-    }
 
     pros::delay(ez::util::DELAY_TIME);
   }
