@@ -400,7 +400,7 @@
     },
     "upload_options": {
       "description": "roboticsisez.com",
-      "slot": 2
+      "slot": 3
     },
     "use_early_access": false
   }

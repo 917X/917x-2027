@@ -219,10 +219,11 @@ void autonomous() {
   // ez::as::auton_selector.selected_auton_call();  // Calls selected auton from autonomous selector
   // RUN_AUTON(driver_side_three_pin);
   // RUN_AUTON(drive_example);
-  RUN_AUTON(skillz);
+  // RUN_AUTON(skillz);
   // RUN_AUTON(turn_example);
   // RUN_AUTON(test_autoclose);
   // RUN_AUTON(sawpKinda);
+  sawpKinda();
 
   telemetry.autonEnd();  // the field cuts the auton off before this in a match - the log notices that too
 }
