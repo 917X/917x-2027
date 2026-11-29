@@ -1054,7 +1054,7 @@ void sawpKinda() {
   chassis.pid_turn_set({0,-28}, fwd, 127);
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{3.3,-30}, fwd, 50}, false);
+  chassis.pid_odom_ptp_set({{3.3,-30}, fwd, 70}, false,10,40);
   chassis.pid_wait();
   chassis.pid_turn_set({24,-48}, fwd, 127);
   chassis.pid_wait();
@@ -1067,10 +1067,10 @@ void sawpKinda() {
   chassis.pid_wait();
 
   telemetry.step("get pin (23, -34)");
-  chassis.pid_turn_set({26.3, -31.5}, fwd, 127); //18.5
+  chassis.pid_turn_set({25.5, -30.}, fwd, 127); //18.5
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_2);
-  chassis.pid_odom_ptp_set({{26.3, -31.5}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{25.5, -30.}, fwd, 60}, false);
   chassis.pid_wait();
   // pros::delay(750);
   lift.set(Lift::LEVEL_2);
