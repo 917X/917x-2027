@@ -57,6 +57,8 @@ class Lift {
   void toggleFrontBack();                          // flips isBackMode and keeps the same level - zero or LEVEL_1 go to back LEVEL_2
   double levelHeight(LiftState level, bool back);  // the height a state aims for, front or back
   double targetHeight();                           // the height the lift is aiming for right now
+  double armTarget();                              // the angle the arm is aiming for right now, kept between PIVOT_MIN_ANGLE and PIVOT_MAX_ANGLE
+  static const char* stateName(LiftState state);   // "LEVEL_2" etc, for the log - add a case when you add a state
 
   pros::MotorGroup& liftMotors;  // 1 or 2 motors - the second one is only plugged in sometimes
   pros::Rotation& liftRotation;

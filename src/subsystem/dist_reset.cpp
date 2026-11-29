@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "pros/error.h"
+#include "subsystem/telemetry.hpp"
 
 namespace {
 constexpr double FIELD_HALF = 72.0;  // center of the field to the wall, inches
@@ -29,15 +30,26 @@ DistReset::DistReset(ez::Drive& chassis,
       backOffset(backOffset),
       backEdgeOffset(backEdgeOffset) {}
 
-double DistReset::left(double fallback) { return read(leftSensor, leftOffset, fallback); }
-double DistReset::right(double fallback) { return read(rightSensor, rightOffset, fallback); }
-double DistReset::front(double fallback) { return read(frontSensor, frontOffset, fallback); }
-double DistReset::back(double fallback) { return read(backSensor, backOffset, fallback); }
+double DistReset::left(double fallback) { return read("left", leftSensor, leftOffset, fallback); }
+double DistReset::right(double fallback) { return read("right", rightSensor, rightOffset, fallback); }
+double DistReset::front(double fallback) { return read("front", frontSensor, frontOffset, fallback); }
+double DistReset::back(double fallback) { return read("back", backSensor, backOffset, fallback); }
 
-double DistReset::read(pros::Distance* sensor, double offset, double fallback) {
+// The log shows how far each reset moved the number - a big jump means odom had drifted that much (or the
+// sensor saw something that isn't the wall)
+double DistReset::read(const char* name, pros::Distance* sensor, double offset, double fallback) {
   double dist;
-  if (!toWall(sensor, offset, dist)) return fallback;
-  return FIELD_HALF - dist;
+  if (!toWall(sensor, offset, dist)) {
+    telemetry.alert("dist %s: no reading, kept %.2f", name, fallback);
+    return fallback;
+  }
+  double value = FIELD_HALF - dist;
+  if (std::fabs(value - fallback) > telemetry.limits.distBigIn)
+    telemetry.alert("dist %s moved odom %+.1f in (%.2f -> %.2f) - odom drifted, or it saw something else",
+                    name, value - fallback, fallback, value);
+  else
+    telemetry.log("DIST", "%s: %.2f -> %.2f (%+.2f)  wall %.1f in away", name, fallback, value, value - fallback, dist);
+  return value;
 }
 
 bool DistReset::toWall(pros::Distance* sensor, double offset, double& out) {
@@ -66,15 +78,16 @@ DistReset::Result DistReset::reset(double maxCorrection) {
   int nearY = y >= 0 ? 0 : 2;
 
   struct Side {
+    const char* name;
     pros::Distance* sensor;
     double offset;
     double mount;  // degrees the sensor points, clockwise off the front of the robot
   };
   const Side sides[] = {
-      {frontSensor, frontOffset, 0.0},
-      {rightSensor, rightOffset, 90.0},
-      {backSensor, backOffset, 180.0},
-      {leftSensor, leftOffset, 270.0},
+      {"front", frontSensor, frontOffset, 0.0},
+      {"right", rightSensor, rightOffset, 90.0},
+      {"back", backSensor, backOffset, 180.0},
+      {"left", leftSensor, leftOffset, 270.0},
   };
 
   Result result;
@@ -96,7 +109,17 @@ DistReset::Result DistReset::reset(double maxCorrection) {
 
     bool isX = (wall == nearX);
     double current = isX ? x : y;
-    if (maxCorrection > 0 && std::fabs(pos - current) > maxCorrection) continue;
+    if (maxCorrection > 0 && std::fabs(pos - current) > maxCorrection) {
+      telemetry.alert("dist reset %s: threw out %c %.2f -> %.2f, more than %.1f in", side.name, isX ? 'x' : 'y',
+                      current, pos, maxCorrection);
+      continue;
+    }
+    if (std::fabs(pos - current) > telemetry.limits.distBigIn)
+      telemetry.alert("dist reset %s moved %c %+.1f in (%.2f -> %.2f)", side.name, isX ? 'x' : 'y', pos - current,
+                      current, pos);
+    else
+      telemetry.log("DIST", "reset %s: %c %.2f -> %.2f (%+.2f)", side.name, isX ? 'x' : 'y', current, pos,
+                    pos - current);
 
     if (isX) {
       newX = pos;
@@ -119,6 +142,11 @@ DistReset::Result DistReset::wallReset(int timeMs, int power, double maxCorrecti
   // Square on the wall, so heading is the closest multiple of 90.  Rounding keeps
   // the same number of full turns (e.g. 448 -> 450) so later turns don't unwind.
   double theta = std::round(chassis.odom_theta_get() / 90.0) * 90.0;
+  double before = chassis.odom_theta_get();
+  if (std::fabs(theta - before) > 5)  // it wasn't square on the wall, or the heading had drifted
+    telemetry.alert("wall reset snapped theta %.1f -> %.0f", before, theta);
+  else
+    telemetry.log("DIST", "wall reset: theta %.2f -> %.0f", before, theta);
   chassis.odom_theta_set(theta);
 
   // The wall behind: 0 = +y, 1 = +x, 2 = -y, 3 = -x (same numbering as reset()).

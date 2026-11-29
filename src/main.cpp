@@ -3,6 +3,7 @@
 #include "autons.hpp"
 #include "config.hpp"
 #include "subsystem/lift.hpp"
+#include "subsystem/telemetry.hpp"
 
 /////
 // For installation, upgrading, documentations, and tutorials, check out our website!
@@ -161,6 +162,8 @@ void initialize() {
   ezScreenTask = new pros::Task(ez_screen_task);
   liftTask = new pros::Task([] { lift.liftControl(); });
   intakeTask = new pros::Task([] { intake.intakeControl(); });
+  // Logs every run to the SD card (/usd/run_NNNN.csv) and prints events to the terminal - see telemetry.hpp
+  telemetry.start();
 
   controller.rumble(chassis.drive_imu_calibrated() ? "." : "---");
 }
@@ -204,6 +207,7 @@ void autonomous() {
   chassis.drive_sensor_reset();                       // Reset drive sensors to 0
   chassis.odom_xyt_set(0_in, 0_in, 0_deg);            // Set the current position, you can start at a specific position with this
   chassis.drive_brake_set(pros::E_MOTOR_BRAKE_HOLD);  // Set motors to hold.  This helps autonomous consistency
+  telemetry.autonStart();                             // marks the auton in the log - autonEnd() below
 
   // ez::as::auton_selector.selected_auton_call();  // Calls selected auton from autonomous selector
   // driver_side_three_pin();
@@ -212,6 +216,8 @@ void autonomous() {
   // turn_example();
   // test_autoclose();
   // sawpKinda();
+
+  telemetry.autonEnd();  // the field cuts the auton off before this in a match - the log notices that too
 }
 
 /**
