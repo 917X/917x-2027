@@ -1018,7 +1018,7 @@ void sawpKinda() {
   telemetry.step("swing");
   chassis.pid_swing_exit_condition_set(90_ms, 2_deg, 150_ms, 7_deg, 100_ms, 100_ms);
   chassis.pid_swing_set(ez::LEFT_SWING, 80, 110);
-  chassis.pid_wait();
+  chassis.pid_wait_quick_chain();
   chassis.odom_y_set(distReset.right(chassis.odom_y_get()));
   // chassis.pid_odom_ptp_set({{-0.5, -48.5}, rev, 90}, false);
   // chassis.pid_wait_quick();
@@ -1054,7 +1054,7 @@ void sawpKinda() {
   chassis.pid_turn_set({24.5, -31.5}, fwd, 127); //18.5
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{24.1, -31.5}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{24.1, -31.5}, fwd, 70}, false,10,30);
   chassis.pid_wait();
   // pros::delay(750);
   lift.set(Lift::LEVEL_1);
@@ -1077,7 +1077,7 @@ void sawpKinda() {
   chassis.pid_turn_set({48.8, -47}, fwd, 127);
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_2);
-  chassis.pid_odom_ptp_set({{48.8, -47}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{48.8, -47}, fwd, 70}, false,13,30);
   chassis.pid_wait();
   claw.set(false);
   lift.set(Lift::LEVEL_2);
@@ -1095,8 +1095,15 @@ void sawpKinda() {
   lift.waitUntilCompletion(500);
   
   chassis.pid_drive_set(-7, 90, false);
+  lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
-  chassis.pid_turn_set({24,-60}, fwd, 127);
+  chassis.pid_turn_set({24,-67}, fwd, 127);
   chassis.pid_wait();
+  chassis.pid_odom_ptp_set({{24,-67}, fwd, 70}, false);
+  chassis.pid_swing_set(ez::RIGHT_SWING,-160,90);
+  chassis.pid_wait();
+  claw.set(false);
+  pros::delay(500);
+  chassis.pid_swing_set(ez::RIGHT_SWING,-45,90);
   
 }

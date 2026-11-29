@@ -151,7 +151,7 @@ class Lift {
   // PLACEHOLDERS - tune on the robot
   double FRONT_ANGLE = 297.5;          // MATCHLOADING - picking up from the front, against the hardstop
   double FLOORPIN_ANGLE = 280;       // FLOORPIN
-  double FRONT_SCORING_ANGLE = 260;  // leaving MATCHLOADING for a front level, the arm goes here first and stays until the lift
+  double FRONT_SCORING_ANGLE = 258;  // leaving MATCHLOADING for a front level, the arm goes here first and stays until the lift
                                      // is at the level.  claw_autoclose also raises the arm here after it grabs a matchload
   double FRONT_LEVEL_ANGLE = 272;    // front LEVEL_1-3 - the arm holds this once the lift is at the level
   double PRESCORING_ANGLE = 135;
