@@ -377,6 +377,27 @@ class Drive {
   e_mode drive_mode_get();
 
   /**
+   * For telemetry (917X): how many motions have started - every pid_drive / turn / swing / odom set adds one.
+   */
+  int motion_count_get();
+
+  /**
+   * For telemetry (917X): the latest motion's mode.
+   */
+  e_mode motion_mode_get();
+
+  /**
+   * For telemetry (917X): where the robot was when the latest motion started.
+   */
+  pose motion_start_get();
+
+  /**
+   * For telemetry (917X): where the latest motion is headed.  x and y are NAN for turns and swings, and theta is
+   * ANGLE_NOT_SET when the motion doesn't end at a set heading.
+   */
+  pose motion_goal_get();
+
+  /**
    * Calibrates imu and initializes sd card to curve.
    */
   void initialize();
@@ -3780,6 +3801,13 @@ class Drive {
    */
   double l_start = 0;
   double r_start = 0;
+
+  // For telemetry (917X) - set in drive_mode_set(), by the task that started the motion
+  void motion_record(e_mode p_mode);
+  int motion_count = 0;
+  e_mode motion_mode = DISABLE;
+  pose motion_start = {0.0, 0.0, 0.0};
+  pose motion_goal = {0.0, 0.0, 0.0};
 
   /**
    * Enable/disable modifying controller curve with controller.

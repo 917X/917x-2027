@@ -35,8 +35,8 @@ double DistReset::right(double fallback) { return read("right", rightSensor, rig
 double DistReset::front(double fallback) { return read("front", frontSensor, frontOffset, fallback); }
 double DistReset::back(double fallback) { return read("back", backSensor, backOffset, fallback); }
 
-// The log shows how far each reset moved the number - a big jump means odom had drifted that much (or the
-// sensor saw something that isn't the wall)
+// The SD log shows how far each reset moved the number - a big jump means odom had drifted that much (or the
+// sensor saw something that isn't the wall).  File only: nothing goes to the terminal or controller.
 double DistReset::read(const char* name, pros::Distance* sensor, double offset, double fallback) {
   double dist;
   if (!toWall(sensor, offset, dist)) {
@@ -44,11 +44,7 @@ double DistReset::read(const char* name, pros::Distance* sensor, double offset, 
     return fallback;
   }
   double value = FIELD_HALF - dist;
-  if (std::fabs(value - fallback) > telemetry.limits.distBigIn)
-    telemetry.alert("dist %s moved odom %+.1f in (%.2f -> %.2f) - odom drifted, or it saw something else",
-                    name, value - fallback, fallback, value);
-  else
-    telemetry.log("DIST", "%s: %.2f -> %.2f (%+.2f)  wall %.1f in away", name, fallback, value, value - fallback, dist);
+  telemetry.log("DIST", "%s: %.2f -> %.2f (%+.2f)  wall %.1f in away", name, fallback, value, value - fallback, dist);
   return value;
 }
 
@@ -114,12 +110,8 @@ DistReset::Result DistReset::reset(double maxCorrection) {
                       current, pos, maxCorrection);
       continue;
     }
-    if (std::fabs(pos - current) > telemetry.limits.distBigIn)
-      telemetry.alert("dist reset %s moved %c %+.1f in (%.2f -> %.2f)", side.name, isX ? 'x' : 'y', pos - current,
-                      current, pos);
-    else
-      telemetry.log("DIST", "reset %s: %c %.2f -> %.2f (%+.2f)", side.name, isX ? 'x' : 'y', current, pos,
-                    pos - current);
+    telemetry.log("DIST", "reset %s: %c %.2f -> %.2f (%+.2f)", side.name, isX ? 'x' : 'y', current, pos,
+                  pos - current);
 
     if (isX) {
       newX = pos;

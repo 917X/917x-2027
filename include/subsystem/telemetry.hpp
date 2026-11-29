@@ -5,13 +5,15 @@
 //
 // telemetry.start() in initialize() starts a task that:
 //  - every rowMs writes a row to /usd/run_NNNN.csv on the SD card: pose, drive speed and PID error,
-//    lift / arm position, target and speed, claw, currents, joysticks, battery, motor temps
-//  - writes an event line whenever something happens - steps, stops, lift changes, scores, claw, distance resets
+//    lift / arm position, target and speed, claw, currents, joysticks, battery, motor temps, IMU jolts and tilt,
+//    and how many motors were at their current or heat limit (pushing as hard as they're allowed to)
+//  - writes an event line whenever something happens - steps, every auton motion and where it was headed, stops,
+//    lift changes, scores, claw, distance resets, and when the code was built (file only - tools/runviewer.py
+//    lines them up with the other runs of the same auton, and keeps runs of different code apart)
 //  - watches for things that shouldn't happen (telemetry_checks.cpp): a drive motor slipping or not pulling,
 //    the drive stalled, the lift or arm stuck or its sensor not following the motor, the two lift motors
-//    fighting, the claw dropping its pin, an auton motion stopping far from its target, a distance reset that
-//    moves odom a lot, a device unplugging, a hot motor, battery sag, the IMU recalibrating, the controller
-//    dropping out, code stalling
+//    fighting, the claw dropping its pin, an auton motion stopping far from its target, a device unplugging,
+//    a hot motor, battery sag, the IMU recalibrating, the controller dropping out, code stalling
 //
 // Who sees what:
 //   SD card      everything
@@ -25,6 +27,7 @@
 // ("run 14: missed the first pin") and look at that file after - tools/runlog.py prints and plots it, and
 // lines up the same steps across several auton runs.
 //
+// Run autons through RUN_AUTON(skillz) in main.cpp so the log has the auton's name.
 // In an auton, label what's about to happen.  The log records where the robot was and how long the last step took:
 //     telemetry.step("swing to first goal");
 // From anywhere:
@@ -37,6 +40,7 @@ class Telemetry {
   void start();       // once, at the end of initialize()
   void autonStart();  // autonomous() calls these, after it sets the starting pose
   void autonEnd();
+  void autonName(const char* name);  // RUN_AUTON() in main.cpp calls this - which auton is running
   void step(const char* name);
   void event(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
   void alert(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -65,7 +69,6 @@ class Telemetry {
     double armStuckDeg = 15;   // the arm this far from its angle counts as far.  The lift uses 2 x lift.waitTolerance
     int clawHoldMm = 100;      // claw distance under this with the claw closed means it's holding a pin...
     int clawLostMm = 200;      // ...and over this for 150 ms, still closed, means it dropped it.  0 turns this check off
-    double distBigIn = 3.0;    // a distance reset that moves odom more than this
     int stallMs = 150;         // robot code that stops this long (a task that never delays, or blocking code)
   } limits;
 };

@@ -201,6 +201,9 @@ void competition_initialize() {
  * will be stopped. Re-enabling the robot will restart the task, not re-start it
  * from where it left off.
  */
+// Runs an auton and writes its name in the log, so tools/runviewer.py can tell your autons apart
+#define RUN_AUTON(fn) (telemetry.autonName(#fn), fn())
+
 void autonomous() {
   chassis.pid_targets_reset();                        // Resets PID targets to 0
   chassis.drive_imu_reset();                          // Reset gyro position to 0
@@ -210,12 +213,12 @@ void autonomous() {
   telemetry.autonStart();                             // marks the auton in the log - autonEnd() below
 
   // ez::as::auton_selector.selected_auton_call();  // Calls selected auton from autonomous selector
-  // driver_side_three_pin();
-  // drive_example();
-  skillz();
-  // turn_example();
-  // test_autoclose();
-  // sawpKinda();
+  // RUN_AUTON(driver_side_three_pin);
+  // RUN_AUTON(drive_example);
+  RUN_AUTON(skillz);
+  // RUN_AUTON(turn_example);
+  // RUN_AUTON(test_autoclose);
+  // RUN_AUTON(sawpKinda);
 
   telemetry.autonEnd();  // the field cuts the auton off before this in a match - the log notices that too
 }

@@ -12,7 +12,7 @@ function readTheme() {
   THEME = {
     surface: v('--surface-1'), surface2: v('--surface-2'), text: v('--text-primary'), text2: v('--text-secondary'),
     grid: v('--grid'), axis: v('--axis'), band: v('--band'), sel: v('--sel'), step: v('--step-line'),
-    critical: v('--status-critical'), good: v('--status-good'), auton: v('--part-auton'), driver: v('--part-driver'),
+    critical: v('--status-critical'), good: v('--status-good'), accent: v('--accent'), auton: v('--part-auton'), driver: v('--part-driver'),
     series: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => v(`--series-${i}`)),
     font: `11px ${v('--font-ui')}`, fontSmall: `10px ${v('--font-ui')}`,
   };
@@ -103,6 +103,7 @@ class TimeGroup {
     this.x0 = 0;
     this.x1 = 1;
     this.cursor = null;
+    this.pin = null;  // a moment marked on every chart (the "Everything at this moment" view)
     this.handlers = { cursor: [], range: [] };
   }
   on(ev, fn) { this.handlers[ev].push(fn); }
@@ -133,6 +134,10 @@ class TimeGroup {
   reset() { this.setRange(this.home[0], this.home[1]); }
   zoomAt(x, factor) { this.setRange(x - (x - this.x0) * factor, x + (this.x1 - x) * factor); }
   pan(dx) { this.setRange(this.x0 + dx, this.x1 + dx); }
+  setPin(x) {
+    this.pin = x;
+    for (const c of this.charts) c.draw();
+  }
   setCursor(x) {
     this.cursor = x;
     for (const c of this.charts) c.drawOverlay();
@@ -142,7 +147,7 @@ class TimeGroup {
 
 // ---------------------------------------------------------------------------
 // TimeChart
-//   spec: { title, unit, hint, height,
+//   spec: { title, unit, hint, caption, height,
 //           lines:   [{ label, color, dash, xs, ys, scale }]   xs sorted, NaN in ys leaves a gap
 //           bands:   [[x0, x1]] shaded spans, bandLabel names them in the legend
 //           markers: [{ x, kind: 'alert' | 'step' | 'score', msg }]
@@ -190,6 +195,12 @@ class TimeChart {
     }
     head.appendChild(legend);
     el.appendChild(head);
+    if (spec.caption) {  // what the chart shows and what to look for, in plain words
+      const cap = document.createElement('div');
+      cap.className = 'chart-caption';
+      cap.textContent = spec.caption;
+      el.appendChild(cap);
+    }
 
     this.empty = !this.lines.some((L) => {
       for (let i = 0; i < L.ys.length; i++) if (finite(L.ys[i])) return true;
@@ -342,6 +353,14 @@ class TimeChart {
     }
     ctx.lineWidth = 1;
 
+    if (g.pin !== null && g.pin >= g.x0 && g.pin <= g.x1) {
+      const p = Math.round(this.px(g.pin)) + 0.5;
+      ctx.strokeStyle = T.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(p, top); ctx.lineTo(p, B); ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+
     for (const s of this.spikes) {
       if (s.x < g.x0 || s.x > g.x1) continue;
       const px = this.px(s.x), py = this.py(s.y);
@@ -428,9 +447,11 @@ class TimeChart {
     });
     if (!on) return;
     const p = Math.round(this.px(x)) + 0.5;
-    ctx.strokeStyle = T.text2;
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(p, top); ctx.lineTo(p, B); ctx.stroke();
+    if (g.pin === null || Math.abs(this.px(g.pin) - p) > 1.5) {  // sitting on the pinned moment, its line shows instead
+      ctx.strokeStyle = T.text2;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(p, top); ctx.lineTo(p, B); ctx.stroke();
+    }
     // time label on the axis
     ctx.font = T.font;
     const label = fmtTime(x);
@@ -510,7 +531,7 @@ class TimeChart {
 // ---------------------------------------------------------------------------
 // FieldMap - x right, y up, inches from the center.  Heading 0 faces +y and turns clockwise (EZ-Template's odom)
 //   paths:  [{ xs, ys, i0, i1, color, width, alpha }]
-//   points: [{ x, y, kind: 'step' | 'alert' | 'score', label, color }]
+//   points: [{ x, y, kind: 'step' | 'alert' | 'score' | 'ghost', label, color }]
 //   robots: [{ x, y, theta, color }]
 // ---------------------------------------------------------------------------
 
@@ -524,7 +545,9 @@ class FieldMap {
     this.ctx = this.canvas.getContext('2d');
     this.paths = [];
     this.points = [];
+    this.aims = [];  // [{ fx, fy, tx, ty, alpha }] - a dashed line from where a move started to a + on its target
     this.robots = [];
+    this.view = null;  // [x0, y0, span] - the square of the field to show.  null: all of it
     this.size = 0;
     this.ro = new ResizeObserver(() => this.layout());
     this.ro.observe(this.el);
@@ -547,9 +570,13 @@ class FieldMap {
 
   draw() {
     if (!this.size) return;
-    const ctx = this.ctx, T = THEME, size = this.size, pad = 18, S = size - pad * 2;
-    const fx = (x) => pad + ((x + 72) / 144) * S;
-    const fy = (y) => pad + ((72 - y) / 144) * S;
+    const ctx = this.ctx, T = THEME, size = this.size, pad = 26, S = size - pad * 2;
+    const [vx, vy, span] = this.view || [-72, -72, 144];
+    const fx = (x) => pad + ((x - vx) / span) * S;
+    const fy = (y) => pad + ((vy + span - y) / span) * S;
+    const lines = [];  // tile seams and labels, every 24 in that's in view
+    for (let v = -72; v <= 72; v += 24) lines.push(v);
+    const inX = (v) => v >= vx - 0.01 && v <= vx + span + 0.01, inY = (v) => v >= vy - 0.01 && v <= vy + span + 0.01;
     ctx.setTransform(dpr(), 0, 0, dpr(), 0, 0);
     ctx.clearRect(0, 0, size, size);
 
@@ -557,9 +584,10 @@ class FieldMap {
     ctx.fillRect(pad, pad, S, S);
     ctx.strokeStyle = T.axis;
     ctx.lineWidth = 1;
-    for (let v = -48; v <= 48; v += 24) {  // tile seams
-      ctx.beginPath(); ctx.moveTo(Math.round(fx(v)) + 0.5, pad); ctx.lineTo(Math.round(fx(v)) + 0.5, pad + S); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(pad, Math.round(fy(v)) + 0.5); ctx.lineTo(pad + S, Math.round(fy(v)) + 0.5); ctx.stroke();
+    for (const v of lines) {
+      if (Math.abs(v) === 72) continue;
+      if (inX(v)) { ctx.beginPath(); ctx.moveTo(Math.round(fx(v)) + 0.5, pad); ctx.lineTo(Math.round(fx(v)) + 0.5, pad + S); ctx.stroke(); }
+      if (inY(v)) { ctx.beginPath(); ctx.moveTo(pad, Math.round(fy(v)) + 0.5); ctx.lineTo(pad + S, Math.round(fy(v)) + 0.5); ctx.stroke(); }
     }
     ctx.strokeStyle = T.text2;
     ctx.strokeRect(pad + 0.5, pad + 0.5, S - 1, S - 1);
@@ -567,10 +595,10 @@ class FieldMap {
     ctx.fillStyle = T.text2;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    for (let v = -72; v <= 72; v += 24) ctx.fillText(String(v), fx(v), pad + S + 4);
+    for (const v of lines) if (inX(v)) ctx.fillText(String(v), fx(v), pad + S + 4);
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    for (let v = -72; v <= 72; v += 24) ctx.fillText(String(v), pad - 4, fy(v));
+    for (const v of lines) if (inY(v)) ctx.fillText(String(v), pad - 4, fy(v));
 
     ctx.save();
     ctx.beginPath(); ctx.rect(pad, pad, S, S); ctx.clip();
@@ -593,6 +621,21 @@ class FieldMap {
     }
     ctx.globalAlpha = 1;
 
+    ctx.strokeStyle = T.text2;
+    for (const a of this.aims) {
+      if (!finite(a.tx) || !finite(a.ty)) continue;
+      const tx = fx(a.tx), ty = fy(a.ty);
+      ctx.globalAlpha = a.alpha ?? 1;
+      if (finite(a.fx) && finite(a.fy)) {
+        ctx.lineWidth = 1.25; ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(fx(a.fx), fy(a.fy)); ctx.lineTo(tx, ty); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(tx - 5, ty); ctx.lineTo(tx + 5, ty); ctx.moveTo(tx, ty - 5); ctx.lineTo(tx, ty + 5); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
     for (const pt of this.points) {
       if (!finite(pt.x) || !finite(pt.y)) continue;
       const px = fx(pt.x), py = fy(pt.y);
@@ -601,6 +644,9 @@ class FieldMap {
         ctx.beginPath(); ctx.moveTo(px - 5, py - 5); ctx.lineTo(px + 5, py + 5); ctx.moveTo(px + 5, py - 5); ctx.lineTo(px - 5, py + 5); ctx.stroke();
         ctx.strokeStyle = T.critical; ctx.lineWidth = 2.5;
         ctx.stroke();
+      } else if (pt.kind === 'ghost') {  // where something usually is - a hollow ring under everything else
+        ctx.strokeStyle = T.text2; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(px, py, 5.5, 0, Math.PI * 2); ctx.stroke();
       } else if (pt.kind === 'score') {
         ctx.fillStyle = T.good; ctx.strokeStyle = T.surface; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(px, py - 6); ctx.lineTo(px + 6, py); ctx.lineTo(px, py + 6); ctx.lineTo(px - 6, py); ctx.closePath();
@@ -615,7 +661,7 @@ class FieldMap {
       }
     }
 
-    const half = (7 / 144) * S;  // a 14 in robot
+    const half = (7 / span) * S;  // a 14 in robot
     for (const r of this.robots) {
       if (!finite(r.x) || !finite(r.y)) continue;
       ctx.save();

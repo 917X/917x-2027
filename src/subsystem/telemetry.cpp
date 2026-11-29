@@ -36,7 +36,12 @@ constexpr size_t MAX_BUFFER = 256 * 1024;  // if the SD card stops taking writes
 const char* HEADER =
     "type,t,mode,msg,x,y,theta,track,vl,vr,dmode,err1,err2,"
     "lift_state,side,lift,lift_tgt,arm,arm_tgt,claw,claw_mm,lift_ma,arm_ma,drive_ma_l,drive_ma_r,"
-    "joy_ly,joy_rx,batt,batt_mv,t_drive,t_lift,t_arm,batt_ma,lift_rpm,arm_rpm,ctrl\n";
+    "joy_ly,joy_rx,batt,batt_mv,t_drive,t_lift,t_arm,batt_ma,lift_rpm,arm_rpm,ctrl,jolt,pitch,roll,"
+    "drive_lim,lift_lim,arm_lim,temp_lim\n";
+
+// When the code was built - PROS links this in fresh every time the code changes (common.mk, _pros_ld_timestamp)
+extern "C" const int _PROS_COMPILE_TIMESTAMP_INT;
+extern "C" char const* const _PROS_COMPILE_TIMESTAMP;
 
 // INFO: the file only.  NOTE: the file and the terminal.  ALERT: the file, the terminal and the controller
 enum Level { INFO, NOTE, ALERT };
@@ -90,6 +95,11 @@ bool moving = false;
 uint32_t moveStartMs = 0;
 int stillMs = 0;
 int stopCount = 0;
+double accelAvg[3] = {NAN, NAN, NAN};  // the IMU's acceleration, followed slowly - gravity and steady speeding up
+double joltPeak = NAN;                 // the biggest sudden change from that since the last row, in g
+int limPeak[4] = {0, 0, 0, 0};         // most motors at their current limit since the last row: drive, lift, arm,
+                                       // and [3] any motor at its heat limit
+int lastMotionCount = 0;
 
 uint32_t lastRowMs = 0, lastFlushMs = 0, lastDeviceMs = 0, lastPrintMs = 0;
 uint32_t lastControllerMs = 0, controllerReadyMs = 0;
@@ -416,6 +426,70 @@ void watchClaw() {
     telemetry.log("CLAW", "claw %s  (sees %ld mm)", open ? "OPEN" : "CLOSED", static_cast<long>(mm));
 }
 
+// How hard the robot gets jolted - hitting something, getting hit, a pin knocked loose.  Every loop, so a hit that
+// lasts 20 ms still shows in the next row.  Taking out the slowly-followed average leaves only sudden changes, which
+// also takes out gravity, so it reads the same however the IMU is mounted.  Speeding up and braking read under
+// about 0.5 g; hits read over 1
+void watchImu() {
+  pros::imu_accel_s_t a = chassis.imu.get_accel();
+  if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(a.z) || std::abs(a.x) > 50) {
+    accelAvg[0] = NAN;  // unplugged or calibrating - start over when it's back
+    return;
+  }
+  double v[3] = {a.x, a.y, a.z};
+  if (!std::isfinite(accelAvg[0]))
+    for (int k = 0; k < 3; k++) accelAvg[k] = v[k];
+  double sq = 0;
+  for (int k = 0; k < 3; k++) {
+    double d = v[k] - accelAvg[k];
+    sq += d * d;
+    accelAvg[k] += 0.05 * d;  // follows over about 0.2 s
+  }
+  double jolt = std::sqrt(sq);
+  if (!(jolt <= joltPeak)) joltPeak = jolt;  // !(<=) so NAN gets replaced
+}
+
+// How many motors are pushing as hard as they're allowed to.  A V5 motor caps its current (2.5 A, less with lots of
+// motors) and cuts it further when it's hot, without saying anything - a move that comes up short or slow while the
+// drive sits at its limit was asking for more than the motors had.  Every loop, so a short one still shows in the row
+int overCurrent(pros::Motor& m) { return m.is_over_current() == 1 ? 1 : 0; }  // PROS_ERR when unplugged
+int overTemp(pros::Motor& m) { return m.is_over_temp() == 1 ? 1 : 0; }
+
+void watchLimits() {
+  int n[4] = {0, 0, 0, 0};
+  for (std::vector<pros::Motor>* side : {&chassis.left_motors, &chassis.right_motors}) {
+    for (pros::Motor& m : *side) {
+      n[DRIVE_GROUP] += overCurrent(m);
+      n[3] += overTemp(m);
+    }
+  }
+  for (int i = 0; i < liftMotors.size(); i++) {
+    n[LIFT_GROUP] += liftMotors.is_over_current(i) == 1 ? 1 : 0;
+    n[3] += liftMotors.is_over_temp(i) == 1 ? 1 : 0;
+  }
+  n[ARM_GROUP] += overCurrent(pivotMotor);
+  n[3] += overTemp(pivotMotor);
+  for (int k = 0; k < 4; k++) limPeak[k] = std::max(limPeak[k], n[k]);
+}
+
+// A MOVE line every time an auton motion starts: where to, from the pose in the line.  STOP lines say where it ended
+void watchMoves() {
+  int count = chassis.motion_count_get();
+  if (count == lastMotionCount) return;
+  lastMotionCount = count;
+  ez::e_mode m = chassis.motion_mode_get();
+  ez::pose from = chassis.motion_start_get(), goal = chassis.motion_goal_get();
+  char to[24] = "-,-", hdg[12] = "-", extra[40] = "";
+  if (std::isfinite(goal.x) && std::isfinite(goal.y)) snprintf(to, sizeof(to), "%.2f,%.2f", goal.x, goal.y);
+  if (goal.theta != ez::ANGLE_NOT_SET && std::isfinite(goal.theta)) snprintf(hdg, sizeof(hdg), "%.1f", goal.theta);
+  if (m == ez::DRIVE) {
+    double th = from.theta * M_PI / 180;  // theta 0 is +y, clockwise
+    snprintf(extra, sizeof(extra), "  (%.1f in)", (goal.x - from.x) * std::sin(th) + (goal.y - from.y) * std::cos(th));
+  } else if (m == ez::TURN || m == ez::SWING || m == ez::TURN_TO_POINT)
+    snprintf(extra, sizeof(extra), "  (turn %.1f)", goal.theta - from.theta);
+  telemetry.log("MOVE", "%s to %s hdg %s  from %.2f,%.2f,%.1f%s", modeName(m), to, hdg, from.x, from.y, from.theta, extra);
+}
+
 double driveSpeed() {
   double fastest = 0;
   for (std::vector<pros::Motor>* side : {&chassis.left_motors, &chassis.right_motors}) {
@@ -500,7 +574,7 @@ void writeRow(uint32_t now) {
     snprintf(line, sizeof(line),
              "S,%lu,%c,\"%s\",%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%s,%.2f,%.2f,"
              "%s,%c,%.1f,%.1f,%.1f,%.1f,%d,%.0f,%.0f,%.0f,%.0f,%.0f,"
-             "%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%d\n",
+             "%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%d,%.2f,%.1f,%.1f,%d,%d,%d,%d\n",
              (unsigned long)now, m, step, x, y, theta, clean(horiz_tracker.get()), vl, vr, modeName(dm), e1, e2,
              Lift::stateName(s), lift.isBackMode ? 'B' : 'F', liftPos, liftTgt, armPos, armTgt, claw.get() ? 1 : 0,
              clean(clawDistance.get()), clean(liftMotors.get_current_draw()), clean(pivotMotor.get_current_draw()),
@@ -510,9 +584,13 @@ void writeRow(uint32_t now) {
              batt, clean(pros::battery::get_voltage()),
              maxTemp[DRIVE_GROUP], maxTemp[LIFT_GROUP], maxTemp[ARM_GROUP],
              clean(pros::battery::get_current()), clean(liftMotors.get_actual_velocity()),
-             clean(pivotMotor.get_actual_velocity()), controller.is_connected() == 1 ? 1 : 0);
+             clean(pivotMotor.get_actual_velocity()), controller.is_connected() == 1 ? 1 : 0, clean(joltPeak),
+             clean(chassis.imu.get_pitch()), clean(chassis.imu.get_roll()), limPeak[DRIVE_GROUP], limPeak[LIFT_GROUP],
+             limPeak[ARM_GROUP], limPeak[3]);
     append(line);
   }
+  joltPeak = NAN;
+  for (int& k : limPeak) k = 0;
 
   if (telemetry.printRows && now - lastPrintMs >= static_cast<uint32_t>(telemetry.printRowsMs)) {
     lastPrintMs = now;
@@ -638,6 +716,9 @@ void loop() {
     updateMode(now);
     watchLift(now);
     watchClaw();
+    watchImu();
+    watchLimits();
+    watchMoves();
     watchMotion(now);
     telemetry_internal::checksRun(now, dt, mode.load());
     if (now - lastDeviceMs >= DEVICE_CHECK_MS) {
@@ -698,6 +779,9 @@ void Telemetry::start() {
 
   note("MODE", "program start  run %d  battery %.0f%%  %ld mV", run, pros::battery::get_capacity(),
        static_cast<long>(pros::battery::get_voltage()));
+  // The viewer keeps runs of different code apart.  The number is the build time in seconds, the laptop's local time
+  log("BUILD", "built %s  %d", _PROS_COMPILE_TIMESTAMP, _PROS_COMPILE_TIMESTAMP_INT);
+  lastMotionCount = chassis.motion_count_get();
   buildDevices();
   checkDevices(true);
   telemetry_internal::checksStart();
@@ -725,6 +809,11 @@ void Telemetry::autonStart() {
   double batt = pros::battery::get_capacity();
   note("AUTON", "AUTON START  battery %.0f%%", batt);
   if (batt < limits.battLowPct) telemetry_internal::alert(false, "battery low: %.0f%% at auton start", batt);
+}
+
+void Telemetry::autonName(const char* name) {
+  if (!started) return;
+  log("NAME", "%s", name);
 }
 
 void Telemetry::autonEnd() {
