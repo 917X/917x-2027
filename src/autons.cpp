@@ -781,10 +781,10 @@ void skillz() {
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
 
-  chassis.pid_turn_set({23, -34}, fwd, 127); //18.5
+  chassis.pid_turn_set({23.5, -31.5}, fwd, 127); //18.5
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{23, -34}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{23.5, -31.5}, fwd, 40}, false);
   chassis.pid_wait();
   pros::delay(750);
   lift.set(Lift::LEVEL_1);
