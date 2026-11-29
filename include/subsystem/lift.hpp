@@ -110,8 +110,8 @@ class Lift {
   int homePrintCounter = 0;
 
   // Score
-  double scoreDrop = 900;       // degrees, same units as the heights below
-  int scoreDropSpeed = 60;      // max power going down during SCORE - lowerSpeed is 80  (PLACEHOLDER)
+  double scoreDrop = 600;       // degrees, same units as the heights below
+  int scoreDropSpeed = 50;      // max power going down during SCORE - lowerSpeed is 80  (PLACEHOLDER)
   double scoreRise = 0;         // degrees it goes back up after letting go - 0 holds where it let go
   int scoreReleaseTime = 200;   // ms  (PLACEHOLDER)
   double scoreTolerance = 30;   // degrees  (PLACEHOLDER)

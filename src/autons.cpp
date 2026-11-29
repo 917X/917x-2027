@@ -751,6 +751,99 @@ void skillz() {
   toggleMotor.move(0);
 
   chassis.pid_swing_exit_condition_set(90_ms, 2_deg, 150_ms, 7_deg, 100_ms, 100_ms);
+  chassis.pid_swing_set(ez::LEFT_SWING, 80, 110);
+  chassis.pid_wait();
+  chassis.odom_y_set(distReset.right(chassis.odom_y_get()));
+  // chassis.pid_odom_ptp_set({{-0.5, -48.5}, rev, 90}, false);
+  // chassis.pid_wait_quick();
+  // chassis.pid_turn_set(90, 127);
+  // chassis.pid_wait();
+  lift.pivotSpeed = 60;
+  // lift.set(Lift::FLOORPIN);
+  lift.setHeight(290);
+  lift.setPivot(295);
+  // chassis.pid_odom_ptp_set({{14.9, -48.5}, fwd, 90}, false);
+  // chassis.pid_wait_quick();
+  chassis.pid_odom_ptp_set({{0, -50.8}, fwd, 100, 70}, false);
+  chassis.pid_wait_quick_chain(5);
+  chassis.pid_drive_set(12.5, 127, false, true, 90);
+  chassis.pid_wait();
+  lift.waitUntilCompletion(750);
+  pros::delay(200);
+  // lift.score();
+  claw.set(true);
+  pros::delay(200);
+  lift.pivotSpeed = 127;
+
+  chassis.odom_x_set(distReset.front(chassis.odom_x_get()));
+
+  chassis.pid_drive_set(-8, 90, false);
+  lift.set(Lift::MATCHLOADING);
+  chassis.pid_wait();
+
+  chassis.pid_turn_set({23, -34}, fwd, 127); //18.5
+  chassis.pid_wait();
+  claw_autoclose(7000, Lift::LEVEL_1);
+  chassis.pid_odom_ptp_set({{23, -34}, fwd, 40}, false);
+  chassis.pid_wait();
+  pros::delay(750);
+  lift.set(Lift::LEVEL_1);
+  chassis.pid_turn_set({27.2, -48}, fwd, 127);
+  chassis.pid_wait();
+
+  chassis.pid_drive_set(13, 70, false);
+  chassis.pid_wait();
+  lift.score();
+  // claw.set(true);
+  lift.waitUntilCompletion(1000);
+
+  chassis.pid_drive_set(-8, 90, false);
+  chassis.pid_wait();
+  lift.set(Lift::MATCHLOADING);
+  claw.set(true); 
+
+  chassis.pid_turn_set({47.8, -46}, fwd, 127);
+  chassis.pid_wait();
+  claw_autoclose(7000, Lift::LEVEL_2);
+  chassis.pid_odom_ptp_set({{47.8, -46}, fwd, 40}, false);
+  chassis.pid_wait();
+  claw.set(false);
+  pros::delay(200);
+  lift.set(Lift::LEVEL_2);
+
+  chassis.pid_turn_set({31, -49}, fwd, 100);
+  chassis.pid_wait();
+  // chassis.pid_odom_ptp_set({{31, -49}, fwd, 70}, false);
+  // chassis.pid_wait();
+  chassis.pid_drive_set(20, 60, false);
+  chassis.pid_wait();
+  lift.waitUntilCompletion(1000);
+  lift.score();
+  // claw.set(true);
+  lift.waitUntilCompletion(1000);
+  
+  // MATCHLOAD START
+  chassis.odom_y_set(-distReset.left(-chassis.odom_y_get()));
+  chassis.odom_x_set(distReset.back(chassis.odom_x_get()));
+  std::cout << chassis.odom_x_get() << ", " << chassis.odom_y_get() << ", " << chassis.odom_theta_get() << std::endl;
+  matchload_skillz(true, 1, 3);
+  matchload_skillz(true,1,4);
+  matchload_skillz(true, 1, 5);
+
+  matchload_skillz(false,2,0);
+  
+  //matchload_skillz(false,2,1);
+}
+
+  /*
+  lift.matchloadPushTolerance=1;
+  lift.pivotSpeed = 127;
+  chassis.odom_pose_set({-0.5, -62.5, 180});
+  toggleMotor.move(127);
+  pros::delay(650);
+  toggleMotor.move(0);
+
+  chassis.pid_swing_exit_condition_set(90_ms, 2_deg, 150_ms, 7_deg, 100_ms, 100_ms);
   chassis.pid_swing_set(ez::LEFT_SWING, 80, 100);
   chassis.pid_wait();
   // chassis.pid_odom_ptp_set({{-0.5, -48.5}, rev, 90}, false);
@@ -780,10 +873,10 @@ void skillz() {
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
 
-  chassis.pid_turn_set({22.9, -32.8}, fwd, 127); //18.5
+  chassis.pid_turn_set({22.9, -33}, fwd, 127); //18.5
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{22.9, -32.8}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{22.9, -33}, fwd, 40}, false);
   chassis.pid_wait();
   pros::delay(750);
   lift.set(Lift::LEVEL_1);
@@ -801,10 +894,10 @@ void skillz() {
   lift.set(Lift::MATCHLOADING);
   claw.set(true); 
 
-  chassis.pid_turn_set({49, -50}, fwd, 127);
+  chassis.pid_turn_set({49, -49.8}, fwd, 127);
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_2);
-  chassis.pid_odom_ptp_set({{49, -50}, fwd, 40}, false);
+  chassis.pid_odom_ptp_set({{49, -49.8}, fwd, 40}, false);
   chassis.pid_wait();
   claw.set(false);
   pros::delay(200);
@@ -820,22 +913,7 @@ void skillz() {
   lift.score();
   // claw.set(true);
   lift.waitUntilCompletion(1000);
-  
-
-  /*
-  // MATCHLOAD START
-  chassis.odom_y_set(-distReset.left(-chassis.odom_y_get()));
-  chassis.odom_x_set(distReset.back(chassis.odom_x_get()));
-  std::cout << chassis.odom_x_get() << ", " << chassis.odom_y_get() << ", " << chassis.odom_theta_get() << std::endl;
-  matchload_skillz(true, 1, 3);
-  matchload_skillz(true,1,4);
-  matchload_skillz(true, 1, 5);
-
-  matchload_skillz(false,2,0);
-  matchload_skillz(false,2,1);
   */
-}
-
 void sawpKinda() {
   lift.pivotSpeed = 127;
   chassis.odom_pose_set({-0.5, -62.5, 180});
