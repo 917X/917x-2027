@@ -1007,6 +1007,8 @@ void skillz() {
   lift.waitUntilCompletion(1000);
   */
 void sawpKinda() {
+  chassis.pid_turn_exit_condition_set(90_ms, 1.75_deg, 150_ms, 5_deg, 150_ms, 150_ms);
+  lift.scoreDropSpeed = 90;
   lift.matchloadPushTolerance=1;
   lift.pivotSpeed = 127;
   chassis.odom_pose_set({-0.5, -62.5, 180});
@@ -1048,13 +1050,13 @@ void sawpKinda() {
   telemetry.step("back off first goal");
   chassis.pid_odom_ptp_set({{0,-48},rev,90}, false);
   lift.set(Lift::MATCHLOADING);
-  chassis.pid_wait();
+  chassis.pid_wait_quick_chain();
   
 
   chassis.pid_turn_set({0,-28}, fwd, 127);
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{3.3,-30}, fwd, 70}, false,10,40);
+  chassis.pid_odom_ptp_set({{3.,-30}, fwd, 60}, false,10,40);
   chassis.pid_wait();
   chassis.pid_turn_set({24,-48}, fwd, 127);
   chassis.pid_wait();
@@ -1078,7 +1080,7 @@ void sawpKinda() {
   chassis.pid_turn_set({27.7, -48.2}, fwd, 127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(18, 70, false);
+  chassis.pid_drive_set(20, 70, false);
   chassis.pid_wait();
   lift.score();
   // claw.set(true);
@@ -1093,13 +1095,13 @@ void sawpKinda() {
   chassis.pid_turn_set({48.8, -49}, fwd, 127);
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_3);
-  chassis.pid_odom_ptp_set({{48.8, -49}, fwd, 70}, false,14,30);
+  chassis.pid_odom_ptp_set({{48.8, -49}, fwd, 70}, false,10,40);
   chassis.pid_wait();
   claw.set(false);
   lift.set(Lift::LEVEL_3);
 
   telemetry.step("score LEVEL_2 (31, -49)");
-  chassis.pid_turn_set({31, -50.3}, fwd, 100);
+  chassis.pid_turn_set({31, -51}, fwd, 100);
   chassis.pid_wait();
   // chassis.pid_odom_ptp_set({{31, -49}, fwd, 70}, false);
   // chassis.pid_wait();
@@ -1123,6 +1125,7 @@ void sawpKinda() {
   // pros::delay(500);
   // chassis.pid_swing_set(ez::RIGHT_SWING,-45,90);
   // chassis.pid_wait();
-
+  
+  lift.scoreDropSpeed = 50;
   
 }
