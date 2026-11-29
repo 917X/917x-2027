@@ -6,6 +6,7 @@
 
 #include "pros/motors.h"
 #include "pros/rtos.hpp"
+#include "subsystem/telemetry.hpp"
 
 Lift::Lift(pros::MotorGroup& liftMotors, pros::Rotation& liftRotation, pros::Motor& pivotMotor,
            pros::Rotation& pivotRotation, ez::Piston& claw)
@@ -205,7 +206,7 @@ void Lift::liftControl() {
       }
 
       if (loadedTime >= homeLoadedTime) {
-        printf("homed\n");
+        telemetry.log("LIFT", "homed after %d ms", homeTime);
         liftMotors.move(0);
         liftMotors.tare_position_all();
         liftRotation.reset_position();
@@ -268,13 +269,13 @@ bool Lift::waitUntilCompletion(int timeout, bool waitForArm) {
     // is already the level's angle.
     bool running = state == SCORE || state == HOMING || (waitForArm && scoringAngleHold);
     // Clamped like the lift task does, so an angle past the arm's limits can't make this wait forever
-    double armTarget = std::clamp(pivotManual ? pivotManualTarget : pivotTarget, PIVOT_MIN_ANGLE, PIVOT_MAX_ANGLE);
-    bool armThere = !waitForArm || std::abs(arm - armTarget) <= pivotWaitTolerance;
+    double armAim = armTarget();
+    bool armThere = !waitForArm || std::abs(arm - armAim) <= pivotWaitTolerance;
     if (!running && std::abs(position - targetHeight()) <= waitTolerance && armThere)
       return true;
     if (waited >= timeout) {
-      printf("lift wait timed out - lift %.0f (wants %.0f)  arm %.0f (wants %.0f)  state %d\n",
-             position, targetHeight(), arm, armTarget, state);
+      telemetry.alert("lift wait timed out after %d ms - lift %.0f (wants %.0f)  arm %.0f (wants %.0f)  %s",
+                      waited, position, targetHeight(), arm, armAim, stateName(state));
       return false;
     }
     pros::delay(10);
@@ -313,6 +314,32 @@ double Lift::targetHeight() {
   if (state <= LEVEL_5) return levelHeight(state, isBackMode);
   if (state == CUSTOM_HEIGHT) return customHeight;
   return liftRotation.get_position() / 100.0;  // raw, score and homing - use where it is now
+}
+
+double Lift::armTarget() {
+  return std::clamp(pivotManual ? pivotManualTarget : pivotTarget, PIVOT_MIN_ANGLE, PIVOT_MAX_ANGLE);
+}
+
+// No default - the compiler warns here if a state gets added without a name
+const char* Lift::stateName(LiftState state) {
+  switch (state) {
+    case ZERO: return "ZERO";
+    case MATCHLOADING: return "MATCHLOADING";
+    case FLOORPIN: return "FLOORPIN";
+    case LOADING: return "LOADING";
+    case LEVEL_1: return "LEVEL_1";
+    case LEVEL_2: return "LEVEL_2";
+    case LEVEL_3: return "LEVEL_3";
+    case LEVEL_4: return "LEVEL_4";
+    case LEVEL_5: return "LEVEL_5";
+    case RAW_UP: return "RAW_UP";
+    case RAW_DOWN: return "RAW_DOWN";
+    case RAW_HOLD: return "RAW_HOLD";
+    case HOMING: return "HOMING";
+    case SCORE: return "SCORE";
+    case CUSTOM_HEIGHT: return "CUSTOM_HEIGHT";
+  }
+  return "?";
 }
 
 void Lift::toggleFrontBack() {

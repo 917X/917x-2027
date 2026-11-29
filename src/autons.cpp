@@ -4,6 +4,7 @@
 #include "config.hpp"
 #include "main.h"  // must come first - defines PROS_USE_SIMPLE_NAMES before api.h
 #include "subsystems.hpp"
+#include "subsystem/telemetry.hpp"
 
 /////
 // For installation, upgrading, documentations, and tutorials, check out our website!
@@ -427,6 +428,7 @@ void claw_autoclose(int timeout_ms, bool lift_pivot_after) {
     while (id == claw_close_id) {
       if (claw_sees_object()) {
         claw.set(false);  // false is closed
+        telemetry.log("CLAW", "autoclose grabbed after %lu ms", (unsigned long)(pros::millis() - start));
         if (lift_pivot_after) {
           pros::delay(100);  // give the claw a moment to grip before raising the arm
           if (id == claw_close_id && lift.state == Lift::MATCHLOADING) {
@@ -436,6 +438,11 @@ void claw_autoclose(int timeout_ms, bool lift_pivot_after) {
         return;
       }
       if (pros::millis() - start >= (uint32_t)timeout_ms) {
+        // In an auton that means it missed its pin.  In driver it just means nothing got fed in
+        if (telemetry.autonRunning())
+          telemetry.alert("claw autoclose timed out after %d ms - %s", timeout_ms, lift_pivot_after ? "left open" : "closing");
+        else
+          telemetry.log("CLAW", "autoclose timed out after %d ms - %s", timeout_ms, lift_pivot_after ? "left open" : "closing");
         if (!lift_pivot_after) claw.set(false);  // auton fallback closes; driver mode leaves it open
         return;
       }
@@ -459,13 +466,29 @@ void claw_autoclose(int timeout_ms, Lift::LiftState lift_state_after, bool close
     uint32_t start = pros::millis();
     while (id == claw_close_id) {
       bool timed_out = pros::millis() - start >= (uint32_t)timeout_ms;
-      if (claw_sees_object() || (timed_out && close_on_timeout)) {
+      bool sees = claw_sees_object();
+      if (sees || (timed_out && close_on_timeout)) {
         claw.set(false);   // false is closed
+        if (sees)
+          telemetry.log("CLAW", "autoclose grabbed after %lu ms - lift to %s", (unsigned long)(pros::millis() - start),
+                        Lift::stateName(lift_state_after));
+        else if (telemetry.autonRunning())
+          telemetry.alert("claw autoclose timed out after %d ms - closed anyway, lift to %s", timeout_ms,
+                          Lift::stateName(lift_state_after));
+        else
+          telemetry.log("CLAW", "autoclose timed out after %d ms - closed, lift to %s", timeout_ms,
+                        Lift::stateName(lift_state_after));
         pros::delay(100);  // give the claw a moment to grip before lifting
         if (id == claw_close_id && lift.state == waiting_state) lift.set(lift_state_after);
         return;
       }
-      if (timed_out) return;  // close_on_timeout is false - leave the claw open
+      if (timed_out) {  // close_on_timeout is false - leave the claw open
+        if (telemetry.autonRunning())
+          telemetry.alert("claw autoclose timed out after %d ms - left open", timeout_ms);
+        else
+          telemetry.log("CLAW", "autoclose timed out after %d ms - left open", timeout_ms);
+        return;
+      }
       pros::delay(10);
       std::cout << "Claw distance: " << clawDistance.get() << std::endl;
     }
@@ -499,6 +522,7 @@ void claw_autoclose_matchloading(int timeout_ms, bool lift_pivot_after) {
     while (id == claw_close_id) {
       if (claw_sees_object()) {
         claw.set(false);  // false is closed
+        telemetry.log("CLAW", "autoclose grabbed after %lu ms", (unsigned long)(pros::millis() - start));
         if (lift_pivot_after) {
           pros::delay(100);  // give the claw a moment to grip before raising the arm
           if (id == claw_close_id && lift.state == Lift::MATCHLOADING) {
@@ -508,6 +532,11 @@ void claw_autoclose_matchloading(int timeout_ms, bool lift_pivot_after) {
         return;
       }
       if (pros::millis() - start >= (uint32_t)timeout_ms) {
+        // In an auton that means it missed its pin.  In driver it just means nothing got fed in
+        if (telemetry.autonRunning())
+          telemetry.alert("claw autoclose timed out after %d ms - %s", timeout_ms, lift_pivot_after ? "left open" : "closing");
+        else
+          telemetry.log("CLAW", "autoclose timed out after %d ms - %s", timeout_ms, lift_pivot_after ? "left open" : "closing");
         if (!lift_pivot_after) claw.set(false);  // auton fallback closes; driver mode leaves it open
         return;
       }
@@ -628,6 +657,9 @@ void test_autoclose() {
 //   level: 0 = front initial-pin / matchload placement (height 290, pivot 295, open claw)
 //          1-5 = Lift::LEVEL_1..LEVEL_5 (uses `back` for LEVEL_2-3)
 void matchload_skillz(bool back, int goal, int level) {
+  char stepName[48];
+  snprintf(stepName, sizeof(stepName), "matchload goal %d %s level %d", goal, back ? "back" : "front", level);
+  telemetry.step(stepName);
   // For dA DEBUG
   if (goal == 1 && back) {
     printf("[matchload_skillz] Case: 1st goal - BACK | Level: %d\n", level);
@@ -746,10 +778,12 @@ void skillz() {
   lift.matchloadPushTolerance=1;
   lift.pivotSpeed = 127;
   chassis.odom_pose_set({-0.5, -62.5, 180});
+  telemetry.step("toggle");
   toggleMotor.move(127);
   pros::delay(650);
   toggleMotor.move(0);
 
+  telemetry.step("swing");
   chassis.pid_swing_exit_condition_set(90_ms, 2_deg, 150_ms, 7_deg, 100_ms, 100_ms);
   chassis.pid_swing_set(ez::LEFT_SWING, 80, 110);
   chassis.pid_wait();
@@ -764,10 +798,12 @@ void skillz() {
   lift.setPivot(295);
   // chassis.pid_odom_ptp_set({{14.9, -48.5}, fwd, 90}, false);
   // chassis.pid_wait_quick();
+  telemetry.step("drive to first goal");
   chassis.pid_odom_ptp_set({{0, -50.8}, fwd, 100, 70}, false);
   chassis.pid_wait_quick_chain(5);
   chassis.pid_drive_set(12.5, 127, false, true, 90);
   chassis.pid_wait();
+  telemetry.step("release at first goal");
   lift.waitUntilCompletion(750);
   pros::delay(200);
   // lift.score();
@@ -777,10 +813,12 @@ void skillz() {
 
   chassis.odom_x_set(distReset.front(chassis.odom_x_get()));
 
+  telemetry.step("back off first goal");
   chassis.pid_drive_set(-8, 90, false);
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
 
+  telemetry.step("get pin (23, -34)");
   chassis.pid_turn_set({23, -34}, fwd, 127); //18.5
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_1);
@@ -788,6 +826,7 @@ void skillz() {
   chassis.pid_wait();
   pros::delay(750);
   lift.set(Lift::LEVEL_1);
+  telemetry.step("score LEVEL_1 (27.2, -48)");
   chassis.pid_turn_set({27.2, -48}, fwd, 127);
   chassis.pid_wait();
 
@@ -802,6 +841,7 @@ void skillz() {
   lift.set(Lift::MATCHLOADING);
   claw.set(true); 
 
+  telemetry.step("get pin (47.8, -46)");
   chassis.pid_turn_set({47.8, -46}, fwd, 127);
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_2);
@@ -811,6 +851,7 @@ void skillz() {
   pros::delay(200);
   lift.set(Lift::LEVEL_2);
 
+  telemetry.step("score LEVEL_2 (31, -49)");
   chassis.pid_turn_set({31, -49}, fwd, 100);
   chassis.pid_wait();
   // chassis.pid_odom_ptp_set({{31, -49}, fwd, 70}, false);

@@ -85,7 +85,7 @@ class DistReset {
   double backEdgeOffset;  // inches from the center of rotation to the back of the robot
 
  private:
-  double read(pros::Distance* sensor, double offset, double fallback);
+  double read(const char* name, pros::Distance* sensor, double offset, double fallback);  // name is for the log
   // Center of the robot to the wall the sensor sees, in inches.  false if there's no good reading.
   bool toWall(pros::Distance* sensor, double offset, double& out);
 };
