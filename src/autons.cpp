@@ -1184,50 +1184,42 @@ void wall_auto(){
   lift.pivotSpeed = 127;
 
   // first wall pin
-  chassis.pid_odom_ptp_set({{4, -60}, rev, 100}, false);
+  chassis.pid_odom_ptp_set({{2, -51}, rev, 100}, false);
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
-  chassis.pid_turn_set(85, 127);
+  chassis.pid_turn_set(100, 127);
   chassis.pid_wait_quick_chain();
-  chassis.pid_odom_ptp_set({{17,-62.5}, fwd, 80}, false);
+  chassis.pid_odom_ptp_set({{22.3,-63}, fwd, 50}, false,15,30);
   chassis.pid_wait();
-  // chassis.pid_swing_set(ez::RIGHT_SWING, 140, 100,0);
-  chassis.pid_turn_set(145,100);
-  chassis.pid_wait_quick_chain(4);
-  chassis.pid_drive_set(3,50);
-  chassis.pid_wait_quick_chain(2);
-  chassis.pid_swing_set(ez::LEFT_SWING,180,80,0);
-  chassis.pid_wait_quick_chain(6);
-  // chassis.pid_drive_set(5,90);
-  // chassis.pid_wait_quick_chain(2);
+  chassis.pid_drive_set(-2,50);
+  chassis.pid_wait_quick_chain();
+  chassis.pid_swing_set(ez::LEFT_SWING, 180, 100,0);
+  chassis.pid_wait();
   claw.set(false);
+  
   pros::delay(300);
-  chassis.pid_odom_ptp_set({{4, -63.5}, rev, 100}, false);
+  chassis.pid_odom_ptp_set({{4, -63.5}, rev, 80}, false);
   lift.set(Lift::LEVEL_1);  
   chassis.pid_wait_quick_chain();
-  chassis.pid_turn_set({24,-50}, fwd, 127);
+  chassis.pid_turn_set({24,-49}, fwd, 127);
   chassis.pid_wait();
-  chassis.pid_drive_set(16, 60, false);
+  chassis.pid_drive_set(17, 60, false);
   chassis.pid_wait();
   lift.score();
-  pros::delay(500);
-
-
+  pros::delay(700);
+  chassis.pid_drive_set(-7,90,true);
+  chassis.pid_wait_quick_chain();
   
-return;
-  chassis.pid_odom_ptp_set({{-4,-63.5}, rev, 100}, false);
-  pros::delay(300);
+  chassis.pid_odom_ptp_set({{-2, -51}, rev, 100}, false);
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait_quick_chain();
-  chassis.pid_turn_set({-12,-62.5}, fwd, 127);
+  chassis.pid_turn_set(100, 127);
+  chassis.pid_wait_quick_chain();
+  chassis.pid_odom_ptp_set({{-21.3,-64}, fwd, 50}, false,15,30);
   chassis.pid_wait();
-  chassis.pid_odom_ptp_set({{-12,-62.5}, fwd, 100}, false);
-  chassis.pid_wait();
-
-  // other wall pin
-  
-  claw_autoclose(4000,Lift::LEVEL_1);
-  chassis.pid_swing_set(ez::RIGHT_SWING, 180, 100,-10);
+  chassis.pid_drive_set(-2,50);
+  chassis.pid_wait_quick_chain();
+  chassis.pid_swing_set(ez::RIGHT_SWING, 180, 100,0);
   chassis.pid_wait();
   claw.set(false);
   chassis.pid_odom_ptp_set({{-4, -61.5}, rev, 100}, false);
