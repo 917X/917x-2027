@@ -223,7 +223,8 @@ void autonomous() {
   // RUN_AUTON(turn_example);
   // RUN_AUTON(test_autoclose);
   // RUN_AUTON(sawpKinda);
-  sawpKinda();
+  // sawpKinda();
+  RUN_AUTON(wall_auto);
 
   telemetry.autonEnd();  // the field cuts the auton off before this in a match - the log notices that too
 }
