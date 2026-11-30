@@ -99,6 +99,12 @@ void Drive::drive_pid_task() {
     private_drive_set(l_out, r_out);
 }
 
+// The angle to face for the current turn to point, from where the robot is now
+double Drive::turn_to_point_angle() {
+  double a_target = util::absolute_angle_to_point(point_to_face[!ptf1_running], odom_pose_get());  // Calculate the point for angle to face
+  return new_turn_target_compute(a_target, odom_imu_start, current_angle_behavior);
+}
+
 // Turn PID task
 void Drive::turn_pid_task() {
   // Compute PID if it's a normal turn
@@ -107,8 +113,8 @@ void Drive::turn_pid_task() {
   }
   // Compute PID if we're turning to point
   else {
-    double a_target = util::absolute_angle_to_point(point_to_face[!ptf1_running], odom_pose_get());  // Calculate the point for angle to face
-    a_target = new_turn_target_compute(a_target, odom_imu_start, current_angle_behavior);
+    // used_motion_chain_scale is 0 unless pid_wait_quick_chain() is running, where it makes the robot aim past the point
+    double a_target = turn_to_point_angle() + used_motion_chain_scale;
     double error = a_target - odom_theta_get();
     turnPID.compute_error(error, odom_theta_get());
   }

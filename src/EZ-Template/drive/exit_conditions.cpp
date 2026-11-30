@@ -374,6 +374,47 @@ void Drive::wait_until_turn_swing(double target) {
   }
 }
 
+// Waits until the robot is facing the point it's turning to.  The angle to the point is recalculated every loop,
+// the same way turn_pid_task() does, so this still exits at the right time if the robot slides while it turns
+void Drive::wait_until_turn_to_point() {
+  // Make sure mode is correct
+  if (mode != TURN_TO_POINT) {
+    printf("Mode needs to be turn to point!\n");
+    return;
+  }
+
+  // Which way the robot is turning, from where it started
+  int a_sgn = util::sgn(turn_to_point_angle() - chain_sensor_start);
+
+  exit_output turn_exit = RUNNING;
+
+  while (true) {
+    double target = turn_to_point_angle();
+    double a_error = target - odom_theta_get();
+
+    // Once we're facing the point or past it, return
+    if (util::sgn(a_error) != a_sgn) {
+      if (print_toggle) printf("  Turn to Point Wait Until Exit Success, triggered at %.2f.  Target: %.2f\n", odom_theta_get(), target);
+      turnPID.timers_reset();
+      return;
+    }
+
+    // Before the robot is facing the point, use the exit conditions to avoid getting stuck in this while loop
+    turnPID.velocity_sensor_secondary_set(drive_imu_accel_get());
+    turn_exit = turnPID.exit_condition({left_motors[0], right_motors[0]});
+    if (turn_exit != RUNNING) {
+      if (print_toggle) std::cout << "  Turn to Point: " << exit_to_string(turn_exit) << " Wait Until Exit Failsafe, triggered at " << odom_theta_get() << " instead of " << target << "\n";
+
+      if (turn_exit == mA_EXIT || turn_exit == VELOCITY_EXIT) {
+        interfered = true;
+      }
+      return;
+    }
+
+    pros::delay(util::DELAY_TIME);
+  }
+}
+
 void Drive::pid_wait_until(okapi::QLength target) {
   // If robot is driving...
   if (mode == DRIVE || mode == POINT_TO_POINT || mode == PURE_PURSUIT) {
@@ -553,6 +594,15 @@ void Drive::pid_wait_quick_chain(double motion_chain_constant_override) {
       used_motion_chain_scale = turn_motion_chain_scale * util::sgn(chain_target_start - chain_sensor_start);
     }
     turnPID.target_set(turnPID.target_get() + used_motion_chain_scale);
+  }
+
+  // If turning to a point, aim turn_motion_chain_scale past the point and exit once the robot faces it.
+  // turnPID's target isn't used for turn to point, so turn_pid_task() adds used_motion_chain_scale instead
+  else if (mode == TURN_TO_POINT) {
+    double chain_scale = motion_chain_constant_override != 0.0 ? fabs(motion_chain_constant_override) : turn_motion_chain_scale;
+    used_motion_chain_scale = chain_scale * util::sgn(turn_to_point_angle() - chain_sensor_start);
+    wait_until_turn_to_point();
+    return;
   }
 
   // If swinging, add swing_motion_chain_scale to target

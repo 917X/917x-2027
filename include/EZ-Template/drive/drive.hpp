@@ -3750,6 +3750,17 @@ class Drive {
   void wait_until_turn_swing(double target);
 
   /**
+   * Private wait until for turn to point.  Exits once the robot is facing the point, which is
+   * recalculated every loop instead of using the angle from when the turn started.
+   */
+  void wait_until_turn_to_point();
+
+  /**
+   * The angle the robot has to face for the current turn to point, from where the robot is now.
+   */
+  double turn_to_point_angle();
+
+  /**
    * Sets the chassis to voltage.
    *
    * \param left
