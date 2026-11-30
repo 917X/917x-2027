@@ -26,5 +26,7 @@ void test_autoclose();
 void matchload_skillz(bool back = true, int goal = 1, int level = 3);
 void skillz();
 void sawpKinda();
+void wall_to_ground_auto();
 void wall_auto();
+
 // void driver_side_three_pin();
