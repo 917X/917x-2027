@@ -37,19 +37,20 @@ class Lift {
 
   void liftControl();
   void set(LiftState state);
-  void setLevel(LiftState level, bool back);       // set() with the side picked - back only matters for LEVEL_2-3.
-                                                   // LEVEL_1 is always front and LEVEL_4-5 always back
-  void setHeight(double height);                   // goes to and holds height (rotation sensor degrees, kept between
-                                                   // MIN_POSITION and MAX_POSITION).  The arm doesn't move - call setPivot() after it to move the arm
+  void setLevel(LiftState level, bool back);  // set() with the side picked - back only matters for LEVEL_2-3.
+                                              // LEVEL_1 is always front and LEVEL_4-5 always back
+  void setHeight(double height);              // goes to and holds height (rotation sensor degrees, kept between
+                                              // MIN_POSITION and MAX_POSITION).  The arm doesn't move - call setPivot() after it to move the arm
   bool waitUntilCompletion(int timeout = 2000, bool waitForArm = false);
-                                                   // blocks until the lift is within waitTolerance of its height, or timeout
-                                                   // ms pass.  waitForArm also waits for the arm to be within pivotWaitTolerance
-                                                   // of its angle.  Waits for SCORE / HOMING to finish first.  false if it timed out
+  // blocks until the lift is within waitTolerance of its height, or timeout
+  // ms pass.  waitForArm also waits for the arm to be within pivotWaitTolerance
+  // of its angle.  Waits for SCORE / HOMING to finish first.  false if it timed out
   void levelUp();                                  // next level up - LEVEL_1 is on the front, LEVEL_2-5 always go to the back
   void levelDown();                                // next level down - same front / back rule as levelUp, LEVEL_1 goes down to LOADING
   void home();                                     // starts HOMING - the lift task drives down until it stalls, then zeroes
   void score();                                    // starts SCORE - drop scoreDrop, open the claw if it's closed, then go up scoreRise from where it let go.
-                                                   // At zero it only opens the claw.
+                                                   // At zero it only opens the claw.  From the back, the lift keeps going down
+                                                   // at scoreDropSpeed while the claw lets go (scoreReleaseTime), then stops there
   void driverScore();                              // LEFT's score - same as score() up to the release (but drops driverScoreDrop, never below
                                                    // ZERO_HEIGHT), then goes all the way down to ZERO.  At zero it only opens the claw.
   void startScore(bool toZero);                    // what score() and driverScore() both call
@@ -74,16 +75,16 @@ class Lift {
   int rawSpeed = 127;  // power for RAW_UP / RAW_DOWN - lower it to make raw slower
   double kP = 1.0;     // power per degree of error  (PLACEHOLDER)
 
-  int pivotSpeed = 127;        // max power moving to an angle - both kPs below share it
-  double pivotKP = 0.4;        // everything except back scoring - power per degree of error  (PLACEHOLDER)
-  double pivotLoadedKP = 1.4;  // back scoring (back LEVEL_2-5), since the arm carries the pin over to the back  (PLACEHOLDER)
+  int pivotSpeed = 127;               // max power moving to an angle - both kPs below share it
+  double pivotKP = 0.4;               // everything except back scoring - power per degree of error  (PLACEHOLDER)
+  double pivotLoadedKP = 1.4;         // back scoring (back LEVEL_2-5), since the arm carries the pin over to the back  (PLACEHOLDER)
   int matchloadPushPower = 40;        // MATCHLOADING - raw power swinging the arm to FRONT_ANGLE and pushing it into the hardstop  (PLACEHOLDER)
   double matchloadPushTolerance = 2;  // degrees - within this of FRONT_ANGLE (or past it) counts as landed  (PLACEHOLDER)
   int matchloadPushTime = 300;        // ms it keeps pushing after it lands - then plain P holds FRONT_ANGLE  (PLACEHOLDER)
   int matchloadPushLeft = 0;          // ms of pushing left since it landed
   bool matchloadHolding = false;      // done pushing, P is holding FRONT_ANGLE - set() clears it
-  double pivotTarget = 0;      // starts at 0 so the arm stays put until a state gives it an angle
-  int pivotRawPower = 0;       // raw manual override power from controller
+  double pivotTarget = 0;             // starts at 0 so the arm stays put until a state gives it an angle
+  int pivotRawPower = 0;              // raw manual override power from controller
 
   // false (front) is LEVEL_x_HEIGHT with the arm at FRONT_ANGLE,
   // true (back) is BACK_LEVEL_x_HEIGHT with the arm at BACK_ANGLE.
@@ -119,9 +120,9 @@ class Lift {
   double scoreTolerance = 30;   // degrees  (PLACEHOLDER)
   int scoreMoveTimeout = 1000;  // ms
   ScorePhase scorePhase = DROPPING;
-  double scoreStart = 0;  // where it was when score() was called
-  double scoreBottom = 0;  // where it let go - RAISING goes up scoreRise from here
-  int scoreTime = 0;      // ms in the current phase
+  double scoreStart = 0;         // where it was when score() was called
+  double scoreBottom = 0;        // where it let go - RAISING goes up scoreRise from here
+  int scoreTime = 0;             // ms in the current phase
   double driverScoreDrop = 300;  // degrees driverScore() drops before it opens the claw
   bool scoreToZero = false;      // this SCORE is driverScore() - after the release it goes down to ZERO instead of up
 
@@ -133,15 +134,15 @@ class Lift {
   double FLOORPIN_HEIGHT = 136.9;
 
   // Front Heights (Levels 1-3)
-  double LEVEL_1_HEIGHT = 1842.8;
+  double LEVEL_1_HEIGHT = 1476.8;
   double LEVEL_2_HEIGHT = 3088.8;
   double LEVEL_3_HEIGHT = 3830.8;
 
   // Back Heights (Levels 2-5)
   double BACK_LEVEL_2_HEIGHT = 0;
   double BACK_LEVEL_3_HEIGHT = 1390.8;
-  double BACK_LEVEL_4_HEIGHT = 2383.8;
-  double BACK_LEVEL_5_HEIGHT = 3462.8;
+  double BACK_LEVEL_4_HEIGHT = 2493.8;
+  double BACK_LEVEL_5_HEIGHT = 3494.8;
 
   // The lift never drives past these.  HOMING ignores them - it has to go below the old zero.
   double MIN_POSITION = -10;    // just under ZERO_HEIGHT, so raw down stops before the string re-winds
@@ -149,11 +150,11 @@ class Lift {
 
   // Arm angles in rotation sensor degrees, 0 is where the arm is when the program starts.
   // PLACEHOLDERS - tune on the robot
-  double FRONT_ANGLE = 297.5;          // MATCHLOADING - picking up from the front, against the hardstop
+  double FRONT_ANGLE = 297.5;        // MATCHLOADING - picking up from the front, against the hardstop
   double FLOORPIN_ANGLE = 280;       // FLOORPIN
   double FRONT_SCORING_ANGLE = 260;  // leaving MATCHLOADING for a front level, the arm goes here first and stays until the lift
                                      // is at the level.  claw_autoclose also raises the arm here after it grabs a matchload
-  double FRONT_LEVEL_ANGLE = 272;    // front LEVEL_1-3 - the arm holds this once the lift is at the level
+  double FRONT_LEVEL_ANGLE = 262;    // front LEVEL_1-3 - the arm holds this once the lift is at the level
   double PRESCORING_ANGLE = 135;
   double BACK_ANGLE = 128;
   double LOADING_ANGLE = -5;

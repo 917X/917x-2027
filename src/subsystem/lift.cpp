@@ -100,6 +100,10 @@ void Lift::liftControl() {
     }
     if (pivotManual) pivotTarget = pivotManualTarget;  // setPivot() or manual hold wins over the state's angle
 
+    // Back scoring (back LEVEL_2-5).  Checks level, not state, so it stays on through SCORE, the raw states and
+    // manual pivot there
+    bool backScoring = level == LEVEL_4 || level == LEVEL_5 || ((level == LEVEL_2 || level == LEVEL_3) && isBackMode);
+
     int power;
     if (target - position > 0) {
       power = std::clamp(static_cast<int>(kP * (target - position)), -speed, speed);
@@ -107,6 +111,9 @@ void Lift::liftControl() {
       power = std::clamp(static_cast<int>(kP * (target - position)), -lowerSpeed, lowerSpeed);
     }
     if (state == SCORE) power = std::max(power, -scoreDropSpeed);  // drops slower than lowerSpeed
+    // From the back, the lift keeps going down while the claw lets go instead of stopping at scoreLow.
+    // It stops where it is once the release is over (MIN_POSITION below still stops it at the bottom)
+    if (state == SCORE && scorePhase == RELEASING && backScoring) power = -scoreDropSpeed;
     if (state == RAW_UP) power = rawSpeed;
     if (state == RAW_DOWN) power = -rawSpeed;
     if (state == RAW_HOLD) power = 0;  // let go - the HOLD brake keeps it where it stopped
@@ -115,9 +122,7 @@ void Lift::liftControl() {
     if (position >= MAX_POSITION && power > 0) power = 0;
     if (position <= MIN_POSITION && power < 0) power = 0;
 
-    // Back scoring (back LEVEL_2-5) uses pivotLoadedKP - the arm's carrying the pin over to the back.  Checks level,
-    // not state, so it stays on through SCORE, the raw states and manual pivot there.  Everything else uses pivotKP
-    bool backScoring = level == LEVEL_4 || level == LEVEL_5 || ((level == LEVEL_2 || level == LEVEL_3) && isBackMode);
+    // Back scoring uses pivotLoadedKP - the arm's carrying the pin over to the back.  Everything else uses pivotKP
     double armKP = backScoring ? pivotLoadedKP : pivotKP;
     int pivotPower = std::clamp(static_cast<int>(armKP * (pivotTarget - pivotPosition)), -pivotSpeed, pivotSpeed);
     if (pivotPosition >= PIVOT_MAX_ANGLE && pivotPower > 0) pivotPower = 0;

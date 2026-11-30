@@ -21,6 +21,11 @@
 
 Telemetry telemetry;
 
+// When the code was built - PROS links this in fresh every time the code changes (common.mk, _pros_ld_timestamp).
+// Has to stay outside the anonymous namespace below - in there it gets internal linkage and the link fails
+extern "C" const int _PROS_COMPILE_TIMESTAMP_INT;
+extern "C" char const* const _PROS_COMPILE_TIMESTAMP;
+
 namespace {
 
 constexpr int LOOP_MS = 10;
@@ -38,10 +43,6 @@ const char* HEADER =
     "lift_state,side,lift,lift_tgt,arm,arm_tgt,claw,claw_mm,lift_ma,arm_ma,drive_ma_l,drive_ma_r,"
     "joy_ly,joy_rx,batt,batt_mv,t_drive,t_lift,t_arm,batt_ma,lift_rpm,arm_rpm,ctrl,jolt,pitch,roll,"
     "drive_lim,lift_lim,arm_lim,temp_lim\n";
-
-// When the code was built - PROS links this in fresh every time the code changes (common.mk, _pros_ld_timestamp)
-extern "C" const int _PROS_COMPILE_TIMESTAMP_INT;
-extern "C" char const* const _PROS_COMPILE_TIMESTAMP;
 
 // INFO: the file only.  NOTE: the file and the terminal.  ALERT: the file, the terminal and the controller
 enum Level { INFO, NOTE, ALERT };
