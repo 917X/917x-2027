@@ -1184,38 +1184,45 @@ void wall_auto(){
   lift.pivotSpeed = 127;
 
   // first wall pin
-  chassis.pid_odom_ptp_set({{4, -59.5}, rev, 100}, false);
+  chassis.pid_odom_ptp_set({{4, -60}, rev, 100}, false);
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
   chassis.pid_turn_set(85, 127);
   chassis.pid_wait_quick_chain();
-  chassis.pid_odom_ptp_set({{14.8,-60.5}, fwd, 100}, false);
+  chassis.pid_odom_ptp_set({{17,-62.5}, fwd, 80}, false);
   chassis.pid_wait();
-  chassis.pid_swing_set(ez::LEFT_SWING, 180, 100,0);
-  chassis.pid_wait();
-  chassis.pid_drive_set(5,90);
+  // chassis.pid_swing_set(ez::RIGHT_SWING, 140, 100,0);
+  chassis.pid_turn_set(145,100);
+  chassis.pid_wait_quick_chain(4);
+  chassis.pid_drive_set(3,50);
+  chassis.pid_wait_quick_chain(2);
+  chassis.pid_swing_set(ez::LEFT_SWING,180,80,0);
+  chassis.pid_wait_quick_chain(6);
+  // chassis.pid_drive_set(5,90);
+  // chassis.pid_wait_quick_chain(2);
   claw.set(false);
-  chassis.pid_wait_quick_chain(3);
+  pros::delay(300);
   chassis.pid_odom_ptp_set({{4, -63.5}, rev, 100}, false);
   lift.set(Lift::LEVEL_1);  
   chassis.pid_wait_quick_chain();
-  chassis.pid_turn_set({24,-49}, fwd, 127);
+  chassis.pid_turn_set({24,-50}, fwd, 127);
   chassis.pid_wait();
   chassis.pid_drive_set(16, 60, false);
   chassis.pid_wait();
   lift.score();
-  pros::delay(700);
+  pros::delay(500);
+
+
+  
+return;
   chassis.pid_odom_ptp_set({{-4,-63.5}, rev, 100}, false);
   pros::delay(300);
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait_quick_chain();
-
-  return;
   chassis.pid_turn_set({-12,-62.5}, fwd, 127);
   chassis.pid_wait();
   chassis.pid_odom_ptp_set({{-12,-62.5}, fwd, 100}, false);
   chassis.pid_wait();
-
 
   // other wall pin
   
