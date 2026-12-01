@@ -1344,26 +1344,27 @@ void wall_auto() {
   claw.set(true);
   pros::delay(200);
   chassis.pid_drive_set(-2, 90, 60, true);
+  lift.setHeight(1100);
   chassis.pid_wait_quick_chain(3);
 
   // second pin
-  chassis.pid_odom_ptp_set({{-2.5, -52}, rev, 80}, false);
+  chassis.pid_odom_ptp_set({{-2.7, -52}, rev, 80}, false);
   // lift.setHeight(0);
   // lift.setPivot(276);
   lift.set(Lift::FLOORPIN);
   chassis.pid_wait_quick_chain();
   chassis.pid_turn_set(-130, 127);
   chassis.pid_wait_quick_chain();
-  chassis.pid_odom_ptp_set({{-19.7, -65.3}, fwd, 60}, false, 15, 30);
+  chassis.pid_odom_ptp_set({{-19.9, -65.4}, fwd, 60}, false, 15, 30);
   chassis.pid_wait();
   chassis.pid_drive_set(-2, 40);
   chassis.pid_wait_quick_chain();
-  chassis.pid_swing_set(ez::RIGHT_SWING, 180, 100, 0);
+  chassis.pid_swing_set(ez::RIGHT_SWING, 183, 100, 0);
   chassis.pid_wait();
   claw.set(false);
   chassis.pid_turn_set(-90, 127);
   chassis.pid_wait_quick_chain(7);
-  chassis.pid_odom_ptp_set({{-15, -68}, rev, 80}, false);
+  chassis.pid_odom_ptp_set({{-15, -68}, rev, 60}, false);
   lift.setHeight(2300);
   chassis.pid_wait_quick_chain();
   
