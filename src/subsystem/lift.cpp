@@ -42,8 +42,9 @@ void Lift::liftControl() {
         break;
       case MATCHLOADING:
         target = MATCHLOADING_HEIGHT;
-        // The arm holds its last angle until the lift is below MATCHLOADING_PIVOT_HEIGHT, then swings
-        if (position < MATCHLOADING_PIVOT_HEIGHT) {
+        // Auto: the arm holds its last angle until the lift is below MATCHLOADING_PIVOT_HEIGHT, then swings.
+        // Driver (A - matchloadDriver()): it swings right away, while the lift goes down
+        if (driverSwing || position < MATCHLOADING_PIVOT_HEIGHT) {
           pivotTarget = FRONT_ANGLE;
           matchloadPush = true;
         }
@@ -142,7 +143,8 @@ void Lift::liftControl() {
         matchloadPushLeft -= 10;
         if (matchloadPushLeft <= 0) matchloadHolding = true;
       }
-      if (!matchloadHolding) pivotPower = matchloadPushPower;
+      // Driver swings over at matchloadSwingPower and only pushes into the hardstop at matchloadPushPower
+      if (!matchloadHolding) pivotPower = driverSwing && !landed ? matchloadSwingPower : matchloadPushPower;
     } else {
       matchloadHolding = false;  // next time A swings the arm, it pushes from the start
       matchloadPushLeft = matchloadPushTime;
@@ -245,7 +247,13 @@ void Lift::set(LiftState state) {
   pivotManual = false;        // a new lift state picks the arm angle again
   matchloadHolding = false;   // pressing A again pushes the arm in again, even if it's already there
   matchloadPushLeft = matchloadPushTime;
+  driverSwing = false;        // only matchloadDriver() turns it on, so auton's MATCHLOADING keeps waiting for the lift
   this->state = state;
+}
+
+void Lift::matchloadDriver() {
+  set(MATCHLOADING);
+  driverSwing = true;
 }
 
 void Lift::setLevel(LiftState level, bool back) {

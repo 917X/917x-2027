@@ -54,6 +54,8 @@ class Lift {
   void driverScore();                              // LEFT's score - same as score() up to the release (but drops driverScoreDrop, never below
                                                    // ZERO_HEIGHT), then goes all the way down to ZERO.  At zero it only opens the claw.
   void startScore(bool toZero);                    // what score() and driverScore() both call
+  void matchloadDriver();                          // A's MATCHLOADING - the arm swings at matchloadSwingPower while the lift
+                                                   // goes down, instead of waiting for MATCHLOADING_PIVOT_HEIGHT like auton
   void setPivot(double angle);                     // swings the arm to angle and keeps it there until the next set() - the lift doesn't move
   void toggleFrontBack();                          // flips isBackMode and keeps the same level - zero or LEVEL_1 go to back LEVEL_2
   double levelHeight(LiftState level, bool back);  // the height a state aims for, front or back
@@ -79,6 +81,8 @@ class Lift {
   double pivotKP = 0.4;               // everything except back scoring - power per degree of error  (PLACEHOLDER)
   double pivotLoadedKP = 1.4;         // back scoring (back LEVEL_2-5), since the arm carries the pin over to the back  (PLACEHOLDER)
   int matchloadPushPower = 40;        // MATCHLOADING - raw power swinging the arm to FRONT_ANGLE and pushing it into the hardstop  (PLACEHOLDER)
+  int matchloadSwingPower = 127;      // driver's A (matchloadDriver()) swings at this, then pushes at matchloadPushPower once it lands
+  bool driverSwing = false;           // this MATCHLOADING came from matchloadDriver() - set() clears it
   double matchloadPushTolerance = 2;  // degrees - within this of FRONT_ANGLE (or past it) counts as landed  (PLACEHOLDER)
   int matchloadPushTime = 300;        // ms it keeps pushing after it lands - then plain P holds FRONT_ANGLE  (PLACEHOLDER)
   int matchloadPushLeft = 0;          // ms of pushing left since it landed
@@ -129,7 +133,7 @@ class Lift {
   // Heights in rotation sensor degrees.  PLACEHOLDERS - tune on the robot
   double ZERO_HEIGHT = 0;
   double MATCHLOADING_HEIGHT = -10;
-  double MATCHLOADING_PIVOT_HEIGHT = 192.8;  // A doesn't swing the arm until the lift is below this
+  double MATCHLOADING_PIVOT_HEIGHT = 192.8;  // auton's MATCHLOADING doesn't swing the arm until the lift is below this (driver's A doesn't wait)
   double LOADING_HEIGHT = 0;
   double FLOORPIN_HEIGHT = 136.9;
 

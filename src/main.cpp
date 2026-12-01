@@ -306,6 +306,7 @@ void ez_template_extras() {
  * Driver layout:
  *   Y + A         toggle driver control on / off.  Off: nothing works except DOWN, which runs the skills auton.
  *                 On every time opcontrol starts.  Rumbles ".." when it turns on, "-" when it turns off.
+ *                 While skills runs, controller line 1 shows "SKILLS 23.4s", then "DONE 41.2s" until Y + A again.
  *                 Press both within chordWindow (100ms) of each other.
  *   R1            toggle motor (hold)
  *   LEFT          driver score - drop driverScoreDrop, open claw, then all the way down to zero (at zero: only opens the claw)
@@ -316,7 +317,7 @@ void ez_template_extras() {
  *                 The only way to the front LEVEL_2 / LEVEL_3.
  *                 Press both within chordWindow (100ms) of each other.
  *   UP            lift to LOADING_HEIGHT, arm to LOADING_ANGLE
- *   A             lift to MATCHLOADING_HEIGHT, arm to FRONT_ANGLE once the lift is below MATCHLOADING_PIVOT_HEIGHT
+ *   A             lift to MATCHLOADING_HEIGHT and arm to FRONT_ANGLE at full power, both at once
  *   X / B         raw lift up / down (hold)
  *   RIGHT / DOWN  raw pivot arm control (hold to move, release to hold angle)
  *   Y             open / close claw
@@ -324,6 +325,8 @@ void ez_template_extras() {
  */
 void opcontrol() {
   chassis.drive_brake_set(pros::E_MOTOR_BRAKE_COAST);
+  telemetry.timerClear();  // a disable mid-skills kills this task before timerStop(), so the timer would keep counting
+  lift.pivotSpeed = 127;   // autons drop it to 60 for some moves - an auton cut off there would leave driver's arm slow
 
   // Don't reset lift.isBackMode here - opcontrol restarts after every disable / enable, and the
   // lift would drive itself from back LEVEL_2-3 to the front.  The level buttons set the side.
@@ -365,6 +368,8 @@ void opcontrol() {
           lift.pivotRawPower = 0;
           if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN) lift.set(Lift::RAW_HOLD);
           pendingTap = 0;
+        } else {
+          telemetry.timerClear();  // back to the run number and battery
         }
         controller.rumble(driverEnabled ? ".." : "-");
         telemetry.event("driver control %s", driverEnabled ? "ON" : "OFF - DOWN runs skills");
@@ -402,7 +407,9 @@ void opcontrol() {
     if (!driverEnabled) {
       if (downPressed) {
         pros::motor_brake_mode_e_t preference = chassis.drive_brake_get();
+        telemetry.timerStart();  // controller line 1 counts up, then holds the final time
         autonomous();
+        telemetry.timerStop();
         chassis.drive_brake_set(preference);
       }
       pros::delay(ez::util::DELAY_TIME);
@@ -472,7 +479,7 @@ void opcontrol() {
       if (lift.state == Lift::MATCHLOADING) {
         claw_autoclose(5000, true);
       }
-      lift.set(Lift::MATCHLOADING);
+      lift.matchloadDriver();  // arm swings at full power while the lift goes down - auton's MATCHLOADING waits for the lift
     }
 
     // Raw Lift (X up / B down)
