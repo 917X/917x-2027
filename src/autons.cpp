@@ -1377,9 +1377,89 @@ void wall_auto() {
   lift.score();
 }
 
+// For a PTP that drives into a pin with claw_autoclose() waiting.  Returns true as soon as the claw has closed.
+// Returns false if the robot gets within give_up_in of target (or 3 s go by) with the claw still open - it missed,
+// so the motion is left to finish the way it was set.
+static bool wait_for_grab(ez::pose target, double give_up_in = 3.0) {
+  uint32_t start = pros::millis();
+  while (claw.get()) {  // true is open
+    if (util::distance_to_point(target, chassis.odom_pose_get()) <= give_up_in) return false;
+    if (pros::millis() - start >= 3000) return false;
+    pros::delay(10);
+  }
+  return true;
+}
+
+// For a drive that ends by pushing into a goal.  pid_wait() lets each side finish on its own: when it has been within
+// 1 in of the drive target for 90 ms, or when it has not moved at all for 200 ms.  When the goal stops the robot 1-2 in
+// short it is the second one, and that timer restarts every time the side creeps: 0.39 s at the wall goal and 0.47 s
+// at the second goal in run 173.  The jolt from the hit was gone and the arm had stopped bouncing 0.25 s after it.
+// Same as pid_wait(), except a side stopped short is finished settle_ms after it drops under 0.3 in per 50 ms
+// (6 in/s), which is where the hit puts it.  Also returns after 2 s.  The drive is left running, so the robot keeps
+// pushing into the goal.
+static void wait_for_goal_contact(int settle_ms = 200) {
+  const double slow_in = 0.3;
+  pros::delay(20);  // lets the drive task work out the errors for the new target
+  uint32_t start = pros::millis();
+  ez::PID* pid[2] = {&chassis.leftPID, &chassis.rightPID};
+  double first[2], past[2][5];  // past is the errors from the last 50 ms, oldest first
+  uint32_t close_t[2] = {0, 0}, slow_t[2] = {0, 0};
+  bool moving[2] = {false, false}, done[2] = {false, false};
+  for (int s = 0; s < 2; s++) {
+    first[s] = pid[s]->error;
+    for (int i = 0; i < 5; i++) past[s][i] = first[s];
+  }
+  while (chassis.drive_mode_get() == ez::DRIVE && pros::millis() - start < 2000) {
+    uint32_t now = pros::millis();
+    for (int s = 0; s < 2; s++) {
+      double error = pid[s]->error;
+
+      // at the target
+      if (fabs(error) < 1.0) {
+        if (close_t[s] == 0) close_t[s] = now;
+        if (now - close_t[s] >= 90) done[s] = true;
+      } else {
+        close_t[s] = 0;
+      }
+
+      // stopped short of it.  Doesn't count until the side has got going (1 in, or 0.5 s if blocked from the start)
+      if (fabs(error - first[s]) > 1.0 || now - start > 500) moving[s] = true;
+      if (moving[s] && fabs(error - past[s][0]) < slow_in) {
+        if (slow_t[s] == 0) slow_t[s] = now;
+        if (now - slow_t[s] >= (uint32_t)settle_ms) done[s] = true;
+      } else {
+        slow_t[s] = 0;
+      }
+
+      for (int i = 0; i < 4; i++) past[s][i] = past[s][i + 1];
+      past[s][4] = error;
+    }
+    if (done[0] && done[1]) return;
+    pros::delay(10);
+  }
+}
+
+// Set once wall_to_ground_auto() is on its last leg with the lift up at the last goal's height
+static bool wall_to_ground_last_leg = false;
+
 void wall_to_ground_auto() {
   lift.matchloadPushTolerance = 1;
   lift.pivotSpeed = 127;
+  // Safety net: opens the claw 14.5 s in, wherever the route has got to.  The field has cut every logged run off at
+  // 14.66-14.74 s.  On the last leg it lowers the lift 0.1 s before, the way the normal release does.  Does nothing if
+  // the auton is no longer running or the claw is already open
+  wall_to_ground_last_leg = false;
+  static int release_id = 0;
+  int id = ++release_id;
+  pros::Task([id] {
+    pros::delay(14400);
+    if (id != release_id || !telemetry.autonRunning() || claw.get()) return;  // claw.get() true is open
+    if (wall_to_ground_last_leg) lift.setHeight(1800);
+    pros::delay(100);
+    if (id != release_id || !telemetry.autonRunning() || claw.get()) return;
+    telemetry.log("CLAW", "out of time - opening the claw at 14.5 s");
+    claw.set(true);
+  });
   chassis.odom_pose_set({-0.5, -62.5, 180});
   telemetry.step("toggle");
   toggleMotor.move(127);
@@ -1415,12 +1495,14 @@ void wall_to_ground_auto() {
   lift.pivotSpeed = 127;
 
   // first wall pin
-  chassis.pid_odom_ptp_set({{2, -51}, rev, 100}, false);
+  chassis.pid_odom_ptp_set({{2, -51.7}, rev, 100}, false);
   lift.setHeight(0);
   lift.setPivot(276);
   chassis.pid_wait();
   chassis.pid_turn_set(130, 127);
-  chassis.pid_wait_quick_chain();
+  // Chain constant 8, not the default 3.  It still exits at 130, it just doesn't crawl the last 10 deg (0.24 s in
+  // run 173).  The PTP after it aims itself at the point either way
+  chassis.pid_wait_quick_chain(8);
   chassis.pid_odom_ptp_set({{22., -63}, fwd, 50}, false, 15, 30);
   chassis.pid_wait();
   chassis.pid_drive_set(-2, 50);
@@ -1429,53 +1511,208 @@ void wall_to_ground_auto() {
   chassis.pid_swing_set(ez::LEFT_SWING, 180, 100, 0);
   chassis.pid_wait();
   claw.set(false);
-  chassis.pid_drive_set(-1.7, 60, false);
+  chassis.pid_drive_set(-1.8, 60, false);
   chassis.pid_wait_quick_chain(5);
   
+  // 50, not faster: at 70 this turn was 0.24 s quicker (run 173) but pins flew out of the claw
   chassis.pid_turn_set({21,-48},fwd,50,ccw,true);
   lift.set(Lift::LEVEL_1);
   chassis.pid_wait_quick_chain(8);
   chassis.pid_drive_set(8, 60, false);
-  lift.setPivot(265);
-  chassis.pid_wait();
+  lift.setPivot(260);
+  wait_for_goal_contact();  // was pid_wait()
   // lift.score();
   lift.setHeight(1000);
   claw.set(true);
   pros::delay(200);
-  
+
   chassis.pid_drive_set(-3, 60, false);
   lift.setHeight(1100);
   chassis.pid_wait_quick_chain(5);
-  lift.set(Lift::MATCHLOADING);
-  chassis.pid_turn_set({47.5,-51},fwd,100,false);  
+
+  //first groundpin
+  lift.set(Lift::FLOORPIN);
+  chassis.pid_turn_set({47.5,-50.6},fwd,100,false);
 
   chassis.pid_wait_quick_chain(8);
+  // FLOORPIN after the grab, not LEVEL_1: the pin rides low through the turn so it is less likely to fly out
   claw_autoclose(4000,Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{48, -51}, fwd, 70}, false,14,30);
+  chassis.pid_odom_ptp_set({{48, -50.6}, fwd, 60}, false,14,30);
+  // The claw grabs 11-12 in before the point, then the 30 cap held the robot at a crawl for the rest (0.64-0.71 s,
+  // runs 165-172).  Once the pin is in, same move again without the cap
+  if (wait_for_grab({48, -51})) chassis.pid_odom_ptp_set({{48, -51}, fwd, 70}, false);
   chassis.pid_wait();
-  lift.set(Lift::LEVEL_1);
-  // return;
-  chassis.pid_turn_set({47.4,-30},fwd,80, false);
+
+  //score first wallpin
+  chassis.pid_turn_set({47,-30},fwd,80, false);
   chassis.pid_wait_quick_chain(7);
-  chassis.pid_drive_set(15, 60, false);
-  chassis.pid_wait();
+  // Was set before the turn.  From FLOORPIN the lift has about half as far to go, and the drive takes 0.6 s to reach
+  // the goal
+  lift.set(Lift::LEVEL_1);
+  chassis.pid_drive_set(14, 60, false);
+  // The goal stops the robot 12.6-13.1 in in.  pid_wait_until(13) never fired in run 173 because the right side only
+  // got 12.6 in, so the claw opened 0.5 s after the hit
+  wait_for_goal_contact();
   claw.set(true);
   pros::delay(200);
 
   // final pin
-  
+
   chassis.pid_drive_set(-3, 60, false);
+  lift.set(Lift::FLOORPIN);
   chassis.pid_wait_quick_chain(5);
 
-  lift.set(Lift::MATCHLOADING);
-  claw_autoclose(4000,Lift::LEVEL_2);
   chassis.pid_turn_set({22,-24},fwd,60, false);
   chassis.pid_wait_quick_chain(8);
-  chassis.pid_odom_ptp_set({{23, -25}, fwd, 70}, false, 13, 30);
+  
+  claw_autoclose(4000,Lift::FLOORPIN);  // was LEVEL_2 - low through the turn, same as the pin before
+  chassis.pid_odom_ptp_set({{23, -24.7}, fwd, 70}, false, 13, 30);
+  // Same as the pin before: grabbed 12-17 in out, then 0.60-0.70 s at the 30 cap
+  if (wait_for_grab({23, -25})) {
+    chassis.pid_odom_ptp_set({{23, -25.7}, fwd, 70}, false);
+  }
+  // Stops here before the last PTP.  Carrying speed into that 60 deg turn could throw the pin
   chassis.pid_wait();
-  chassis.pid_odom_set({{-14,-36},fwd,90,40},false);
+  // Was pid_odom_set() (pure pursuit).  Its aim point is only 7 in ahead, and turning shifts the tracked position
+  // ~5 in sideways, so the aim point swung behind the robot: every run turned 70-130 deg left when the point is
+  // 48 deg left, and was still hooking back when the field cut it off.  PTP aims at the point itself, 39 in away
+  chassis.pid_odom_ptp_set({{-14,-44},fwd,90,40},false); 
+  // The PTP spends its first 0.3 s turning 60 deg on the spot (run 175).  The lift stays at FLOORPIN for that, then
+  // goes up on the straight.  It needs about 0.6 s and the straight takes 0.9 s
+  pros::delay(300);
+  lift.setHeight(2200);
+  lift.setPivot(260);
+  wall_to_ground_last_leg = true;
+  chassis.pid_wait_quick_chain();
+  chassis.pid_drive_set(8, 50, false);
+  wait_for_goal_contact();  // was pid_wait()
+  lift.setHeight(1800);
+  claw.set(true);
+
+}
+
+void four_pin_three_stack(){
+lift.matchloadPushTolerance = 1;
+  lift.pivotSpeed = 127;
+  chassis.odom_pose_set({-0.5, -62.5, 180});
+  telemetry.step("toggle");
+  toggleMotor.move(127);
+  pros::delay(600);
+  toggleMotor.move(0);
+
+  telemetry.step("swing");
+  chassis.pid_swing_exit_condition_set(90_ms, 2_deg, 150_ms, 7_deg, 100_ms, 100_ms);
+  chassis.pid_swing_set(ez::LEFT_SWING, 80, 110);
+  chassis.pid_wait_quick_chain();
+  chassis.odom_y_set(distReset.right(chassis.odom_y_get()));
+  // chassis.pid_odom_ptp_set({{-0.5, -48.5}, rev, 90}, false);
+  // chassis.pid_wait_quick();
+  // chassis.pid_turn_set(90, 127);
+  // chassis.pid_wait();
+  lift.pivotSpeed = 60;
+  // lift.set(Lift::FLOORPIN);
+  lift.setHeight(290);
+  lift.setPivot(295);
+  // chassis.pid_odom_ptp_set({{14.9, -48.5}, fwd, 90}, false);
+  // chassis.pid_wait_quick();
+  telemetry.step("drive to first goal");chassis.pid_odom_drive_exit_condition_set(50_ms, 1.5_in, 100_ms, 5_in, 150_ms, 150_ms);
+  chassis.pid_odom_ptp_set({{0, -51.3}, fwd, 100, 70}, false);
+  chassis.pid_wait_quick_chain(5);
+  chassis.pid_odom_drive_exit_condition_set(50_ms, 1.5_in, 100_ms, 5_in, 250_ms, 500_ms);
+  chassis.pid_drive_set(13.5, 95, false, true, 90);
+  chassis.pid_wait();
+  telemetry.step("release at first goal");
+  lift.waitUntilCompletion(750);
+  pros::delay(200);
+  // lift.score();
+  claw.set(true);
+  lift.pivotSpeed = 127;
+
+  // first wall pin
+  chassis.pid_odom_ptp_set({{2, -51.7}, rev, 100}, false);
+  lift.setHeight(0);
+  lift.setPivot(276);
+  chassis.pid_wait();
+  chassis.pid_turn_set(130, 127);
+  // Chain constant 8, not the default 3.  It still exits at 130, it just doesn't crawl the last 10 deg (0.24 s in
+  // run 173).  The PTP after it aims itself at the point either way
+  chassis.pid_wait_quick_chain(8);
+  chassis.pid_odom_ptp_set({{22., -63}, fwd, 50}, false, 15, 30);
+  chassis.pid_wait();
+  chassis.pid_drive_set(-2, 50);
+  chassis.pid_wait_quick_chain();
+  chassis.pid_swing_exit_condition_set(90_ms, 2_deg, 90_ms, 7_deg, 90_ms, 90_ms);
+  chassis.pid_swing_set(ez::LEFT_SWING, 180, 100, 0);
+  chassis.pid_wait();
+  claw.set(false);
+  chassis.pid_drive_set(-1.8, 60, false);
+  chassis.pid_wait_quick_chain(5);
+  
+  // 50, not faster: at 70 this turn was 0.24 s quicker (run 173) but pins flew out of the claw
+  chassis.pid_turn_set({21,-48},fwd,50,ccw,true);
+  lift.set(Lift::LEVEL_1);
+  chassis.pid_wait_quick_chain(8);
+  chassis.pid_drive_set(8, 60, false);
+  lift.setPivot(260);
+  wait_for_goal_contact();  // was pid_wait()
+  // lift.score();
+  lift.setHeight(1000);
+  claw.set(true);
+  pros::delay(200);
+
+  chassis.pid_drive_set(-3, 60, false);
+  lift.setHeight(1100);
+  chassis.pid_wait_quick_chain(5);
+
+  //FIRST GROUNDPIN
+  lift.set(Lift::FLOORPIN);
+  chassis.pid_turn_set({47.7,-50.6},fwd,100,false);
+
+  chassis.pid_wait_quick_chain(8);
+  // FLOORPIN after the grab, not LEVEL_1: the pin rides low through the turn so it is less likely to fly out
+  claw_autoclose(4000,Lift::LEVEL_2);
+  chassis.pid_odom_ptp_set({{48, -50.6}, fwd, 80}, false,14,30);
+  // The claw grabs 11-12 in before the point, then the 30 cap held the robot at a crawl for the rest (0.64-0.71 s,
+  // runs 165-172).  Once the pin is in, same move again without the cap
+  if (wait_for_grab({48, -51})) chassis.pid_odom_ptp_set({{48, -51}, fwd, 70}, false);
   chassis.pid_wait();
 
+  //score first GROUNDPIN
+  chassis.pid_turn_set({24,-52},fwd,120, false);
+  chassis.pid_wait_quick_chain(7);
+  // Was set before the turn.  From FLOORPIN the lift has about half as far to go, and the drive takes 0.6 s to reach
+  // the goal
+  lift.setHeight(2900);
+  lift.setPivot(260);
+  chassis.pid_drive_set(22, 80, false);
+  // The goal stops the robot 12.6-13.1 in in.  pid_wait_until(13) never fired in run 173 because the right side only
+  // got 12.6 in, so the claw opened 0.5 s after the hit
+  wait_for_goal_contact();
+  lift.setHeight(1200);
+  claw.set(true);
+  pros::delay(200);
 
+  // final pin
 
+  chassis.pid_drive_set(-3, 60, false);
+  lift.set(Lift::FLOORPIN);
+  chassis.pid_wait_quick_chain(5);
+
+  chassis.pid_turn_set({22,-24},fwd,60, false);
+  chassis.pid_wait_quick_chain(8);
+  
+  claw_autoclose(4000,Lift::LEVEL_3);  // low through the turn, same as the pin before
+  chassis.pid_odom_ptp_set({{25, -30}, fwd, 70}, false, 13, 30);
+  // Same as the pin before: grabbed 12-17 in out, then 0.60-0.70 s at the 30 cap
+  if (wait_for_grab({25, -30})) {
+    chassis.pid_odom_ptp_set({{25, -30}, fwd, 70}, false);
+  }
+  // Stops here before the last PTP.  Carrying speed into that 60 deg turn could throw the pin
+  chassis.pid_wait();
+  chassis.pid_turn_set({24,-48},fwd,100);
+  chassis.pid_wait();
+  // lift.waitUntilCompletion();
+  chassis.pid_drive_set(20, 80, false);
+  chassis.pid_wait();
+  lift.score();
 }
