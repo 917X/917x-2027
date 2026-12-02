@@ -1538,7 +1538,6 @@ void wall_to_ground_auto() {
   telemetry.step("swing");
   chassis.pid_swing_exit_condition_set(90_ms, 2_deg, 150_ms, 7_deg, 100_ms, 100_ms);
   chassis.pid_swing_set(ez::LEFT_SWING, 80, 110);
-  
   chassis.pid_wait_quick_chain();
   chassis.odom_y_set(distReset.right(chassis.odom_y_get()));
   // chassis.pid_odom_ptp_set({{-0.5, -48.5}, rev, 90}, false);
@@ -1626,7 +1625,9 @@ void wall_to_ground_auto() {
   lift.setHeight(1800);
   lift.setPivot(260);
 
-  chassis.pid_wait_quick_chain(7);
+  // Chain constant 15, was 7.  The last 24 deg of this turn took 0.3 s at a crawl (run 242).  It still ends facing the
+  // goal, it just arrives there turning faster.  If it overshoots into the drive, go back toward 7
+  chassis.pid_wait_quick_chain(15);
   // Was set before the turn.  From FLOORPIN the lift has about half as far to go, and the drive takes 0.6 s to reach
   // the goal
   chassis.pid_drive_set(14, 60, false);
@@ -1645,8 +1646,8 @@ void wall_to_ground_auto() {
   chassis.pid_turn_set({22,-24.5},fwd,60, false);
   chassis.pid_wait_quick_chain(8);
   
-  claw_autoclose(4000,Lift::FLOORPIN);  // was LEVEL_2 - low through the turn, same as the pin before
-  chassis.pid_odom_ptp_set({{23, -24.7}, fwd, 70}, false, 13, 30);
+  claw_autoclose(4000,Lift::LEVEL_1);  // was LEVEL_2 - low through the turn, same as the pin before
+  chassis.pid_odom_ptp_set({{23, -24.5}, fwd, 70}, false, 13.5, 30);
   // Same as the pin before: grabbed 12-17 in out, then 0.60-0.70 s at the 30 cap
   if (wait_for_grab({23, -25})) {
     chassis.pid_odom_ptp_set({{23, -25.7}, fwd, 70}, false);
@@ -1669,8 +1670,8 @@ void wall_to_ground_auto() {
   chassis.pid_wait_quick_chain();
   chassis.pid_drive_set(8, 50, false);
   wait_for_goal_contact();  // was pid_wait()
+  claw.set(true); 
   lift.setHeight(1800);
-  claw.set(true);
 
 }
 
