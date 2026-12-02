@@ -671,6 +671,8 @@ const int SKILLS_BACKOUT_SPEED = 90;                 // the rest of the back-out
 const int SKILLS_GOAL_FAST_SPEED = 90;               // backing into a goal...  Old: 50 the whole way
 const double SKILLS_GOAL_SLOW_IN = 12;               // ...then 50 for the last this-many inches of the drive, so it hits the goal like before
 const int SKILLS_GOAL1_FAST_SPEED = 60;              // goal 1 backs in slower than SKILLS_GOAL_FAST_SPEED.  Was 90, then 70
+const int SKILLS_GOAL1_PIN3_AFTER_SCORE_MS = 200;    // goal 1's LEVEL_2 ground pin: after it scores, before backing off.  Was 0
+const double SKILLS_GOAL2_BACK_IN = 24;              // goal 2's back pins: inches it backs into the goal before scoring.  Was 22
 const double SKILLS_GOAL2_PIN2_ARM_UP = 4;           // goal 2's front LEVEL_1 pin: arm at FRONT_LEVEL_ANGLE + this.  Was 0
 const double SKILLS_GOAL2_PIN2_PICKUP_UP = 60;       // ...lift this much over MATCHLOADING_HEIGHT picking it up.  Was 0, then 30
 const double SKILLS_GOAL2_PIN2_SCORE_UP = 50;        // ...and this much over LEVEL_1_HEIGHT scoring it.  Was 0
@@ -909,7 +911,7 @@ void matchload_skillz(bool back, int goal, int level) {
     chassis.pid_turn_set({50.5, -30}, rev, 127);
     if (level != 0) lift.waitUntilCompletion(4000);
     chassis.pid_wait_quick_chain();
-    skills_back_into_goal(-22);
+    skills_back_into_goal(-SKILLS_GOAL2_BACK_IN);
     release_pin();
     lift.setHeight(-10);
     pros::delay(SKILLS_AFTER_SCORE_MS);
@@ -930,10 +932,11 @@ void matchload_skillz(bool back, int goal, int level) {
   }
 }
 
-void skillz() {
+// The start of skills, from the starting spot: places the preload on goal 1, then picks up the ground pin at
+// (24, -31.5), scores it on LEVEL_1 and backs off.  Sets the skills lift and turn settings first.  skillz() starts
+// with it, and skills_first_two_pins_driver() runs it alone for driver (UP + X)
+static void skills_first_two_pins() {
   lift.matchloadPushTolerance = 1;
-  const int normal_drop_speed = lift.scoreDropSpeed;  // put back at the end, for driver
-  const int normal_release_ms = lift.scoreReleaseTime;
   lift.scoreDropSpeed = SKILLS_SCORE_DROP_SPEED;
   lift.scoreReleaseTime = SKILLS_RELEASE_MS;
   lift.pivotSpeed = 127;
@@ -1009,6 +1012,38 @@ void skillz() {
   chassis.pid_wait();
   lift.set(Lift::MATCHLOADING);
   claw.set(true);
+}
+
+void skills_first_two_pins_driver() {
+  const double normal_push_tolerance = lift.matchloadPushTolerance;  // all put back at the end, for driver
+  const int normal_drop_speed = lift.scoreDropSpeed;
+  const int normal_release_ms = lift.scoreReleaseTime;
+  const pros::motor_brake_mode_e_t normal_brake = chassis.drive_brake_get();
+
+  // What autonomous() does before an auton, minus telemetry.autonStart(): on a comp switch telemetry calls an
+  // auton during driver cut off right away, so this logs as part of driver instead
+  lift.pivotRawPower = 0;
+  lift.pivotManual = false;
+  if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN)
+    lift.set(Lift::ZERO);
+  chassis.pid_targets_reset();
+  chassis.drive_imu_reset();
+  chassis.drive_sensor_reset();
+  chassis.drive_brake_set(pros::E_MOTOR_BRAKE_HOLD);
+  telemetry.event("UP + X: skills first two pins");
+
+  skills_first_two_pins();
+
+  lift.matchloadPushTolerance = normal_push_tolerance;
+  lift.scoreDropSpeed = normal_drop_speed;
+  lift.scoreReleaseTime = normal_release_ms;
+  chassis.drive_brake_set(normal_brake);
+}
+
+void skillz() {
+  const int normal_drop_speed = lift.scoreDropSpeed;  // put back at the end, for driver
+  const int normal_release_ms = lift.scoreReleaseTime;
+  skills_first_two_pins();
 
   telemetry.step("get pin (47.8, -46)");
   chassis.pid_turn_set({48.1, -48.0}, fwd, 127);
@@ -1032,6 +1067,7 @@ void skillz() {
   lift.score();
   // claw.set(true);
   lift.waitUntilCompletion(1200);
+  pros::delay(SKILLS_GOAL1_PIN3_AFTER_SCORE_MS);
 
   // MATCHLOAD START
   chassis.odom_y_set(-distReset.left(-chassis.odom_y_get()));
