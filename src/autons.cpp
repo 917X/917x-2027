@@ -1357,6 +1357,7 @@ void wall_auto() {
   chassis.pid_wait_quick_chain(3);
 
   // second pin
+  telemetry.step("get second wall pin (-15, -63)");
   chassis.pid_odom_ptp_set({{-1.4, -51}, rev, 80}, false);
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait_quick_chain();
@@ -1369,6 +1370,7 @@ void wall_auto() {
   chassis.pid_swing_set(ez::RIGHT_SWING, 183, 100, 0);
   chassis.pid_wait();
   claw.set(false);
+  telemetry.step("score second wall pin (-24, -48)");
   chassis.pid_odom_ptp_set({{-16, -61.5}, rev, 80}, false);
   lift.set(Lift::LEVEL_1);
   chassis.pid_wait_quick_chain();
