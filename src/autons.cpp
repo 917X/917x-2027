@@ -933,8 +933,8 @@ void matchload_skillz(bool back, int goal, int level) {
 }
 
 // The start of skills, from the starting spot: places the preload on goal 1, then picks up the ground pin at
-// (24, -31.5), scores it on LEVEL_1 and backs off.  Sets the skills lift and turn settings first.  skillz() starts
-// with it, and skills_first_two_pins_driver() runs it alone for driver (UP + X)
+// (24, -31.5) and turns to goal 1 with the lift at LEVEL_1.  Sets the skills lift and turn settings first.
+// skillz() starts with it, and skills_first_two_pins_driver() runs it alone for driver (UP + X), who scores the pin
 static void skills_first_two_pins() {
   lift.matchloadPushTolerance = 1;
   lift.scoreDropSpeed = SKILLS_SCORE_DROP_SPEED;
@@ -1001,17 +1001,6 @@ static void skills_first_two_pins() {
   telemetry.step("score LEVEL_1 (27.2, -48)");
   chassis.pid_turn_set({27.7, -48}, fwd, 127);
   chassis.pid_wait();
-
-  chassis.pid_drive_set(17, 85, false);  // was 70
-  chassis.pid_wait();
-  lift.score();
-  // claw.set(true);
-  lift.waitUntilCompletion(1000);
-
-  chassis.pid_drive_set(-8, 90, false);
-  chassis.pid_wait();
-  lift.set(Lift::MATCHLOADING);
-  claw.set(true);
 }
 
 void skills_first_two_pins_driver() {
@@ -1043,6 +1032,17 @@ void skillz() {
   const int normal_drop_speed = lift.scoreDropSpeed;  // put back at the end, for driver
   const int normal_release_ms = lift.scoreReleaseTime;
   skills_first_two_pins();
+
+  chassis.pid_drive_set(17, 85, false);  // was 70
+  chassis.pid_wait();
+  lift.score();
+  // claw.set(true);
+  lift.waitUntilCompletion(1000);
+
+  chassis.pid_drive_set(-8, 90, false);
+  chassis.pid_wait();
+  lift.set(Lift::MATCHLOADING);
+  claw.set(true);
 
   telemetry.step("get pin (47.8, -46)");
   chassis.pid_turn_set({48.1, -48.0}, fwd, 127);

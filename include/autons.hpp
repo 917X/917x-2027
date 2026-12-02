@@ -25,7 +25,7 @@ void measure_offsets();
 void test_autoclose();
 void matchload_skillz(bool back = true, int goal = 1, int level = 3);
 void skillz();
-void skills_first_two_pins_driver();  // driver's UP + X: skillz() through the first ground pin, from the skills start
+void skills_first_two_pins_driver();  // driver's UP + X: skillz() from the start through picking up the first ground pin and turning to goal 1
 void sawpKinda();
 void wall_to_ground_auto();
 void wall_auto();

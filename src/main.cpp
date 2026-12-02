@@ -307,7 +307,8 @@ void ez_template_extras() {
  *   B             lift to MATCHLOADING_HEIGHT and arm to FRONT_ANGLE at full power, both at once
  *   X / A         raw lift up / down (hold)
  *   Y             open / close claw
- *   UP + X        skills' first two pins (preload, then the LEVEL_1 ground pin), from the skills starting spot.
+ *   UP + X        start of skills, from the skills starting spot: places the preload, picks up the ground pin and turns
+ *                 to goal 1 with the lift at LEVEL_1 - drive in and score it yourself.
  *                 The sticks do nothing until it's done
  */
 void opcontrol() {
