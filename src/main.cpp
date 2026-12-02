@@ -225,8 +225,8 @@ void autonomous() {
   // RUN_AUTON(sawpKinda);
   // sawpKinda();
   // RUN_AUTON(skillz);
-  wall_auto();
-  // RUN_AUTON(wall_to_ground_auto);
+  // wall_auto();
+  RUN_AUTON(wall_to_ground_auto);
 
   telemetry.autonEnd();  // the field cuts the auton off before this in a match - the log notices that too
 }
