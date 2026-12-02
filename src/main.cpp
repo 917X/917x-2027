@@ -212,7 +212,6 @@ void competition_initialize() {
 #define RUN_AUTON(fn) (telemetry.autonName(#fn), fn())
 
 void autonomous() {
-  lift.pivotRawPower = 0;  // Clear manual pivot override if triggered via DOWN + B in opcontrol
   lift.pivotManual = false;
   if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN)
     lift.set(Lift::ZERO);
@@ -265,8 +264,8 @@ void ez_screen_task() {
       ez::screen_print("x: " + util::to_string_with_precision(chassis.odom_x_get()) +
                            "\ny: " + util::to_string_with_precision(chassis.odom_y_get()) +
                            "\na: " + util::to_string_with_precision(chassis.odom_theta_get()) +
-                           "\nlift: " + util::to_string_with_precision(liftRotation.get_position() / 100.0) +
-                           "\narm: " + util::to_string_with_precision(pivotRotation.get_position() / 100.0),
+                           "\nlift: " + util::to_string_with_precision(lift.height()) +
+                           "\narm: " + util::to_string_with_precision(lift.armAngle()),
                        1);
     }
 
@@ -282,10 +281,8 @@ void ez_screen_task() {
 
 /**
  * Gives you some extras to run in your opcontrol:
- * - run your autonomous routine in opcontrol by pressing DOWN and B
- *   - to prevent this from accidentally happening at a competition, this
- *     is only enabled when you're not connected to competition control.
  * - gives you a GUI to change your PID values live by pressing X
+ *   - only when you're not connected to competition control.
  */
 void ez_template_extras() {
   // Only run this when not connected to a competition switch
@@ -293,13 +290,6 @@ void ez_template_extras() {
     // Disabled so pressing X for raw lift up doesn't turn on the PID tuner
     // if (controller.get_digital_new_press(DIGITAL_X))
     //   chassis.pid_tuner_toggle();
-
-    // Trigger the selected autonomous routine
-    if (controller.get_digital(DIGITAL_B) && controller.get_digital(DIGITAL_DOWN)) {
-      pros::motor_brake_mode_e_t preference = chassis.drive_brake_get();
-      autonomous();
-      chassis.drive_brake_set(preference);
-    }
 
     // Allow PID Tuner to iterate
     chassis.pid_tuner_iterate();
@@ -314,35 +304,33 @@ void ez_template_extras() {
 
 /**
  * Driver layout:
- *   Y + A         toggle driver control on / off.  Off: nothing works except DOWN, which runs the skills auton.
- *                 On every time opcontrol starts.  Rumbles ".." when it turns on, "-" when it turns off.
- *                 While skills runs, controller line 1 shows "SKILLS 23.4s", then "DONE 41.2s" until Y + A again.
- *                 Press both within chordWindow (100ms) of each other.
  *   R1            toggle motor (hold)
- *   LEFT          driver score - drop driverScoreDrop, open claw, then all the way down to zero (at zero: only opens the claw)
+ *   DOWN          driver score - drop driverScoreDrop, open claw, then all the way down to zero (at zero: only opens the claw)
  *   R2            score - drop, open claw, then up scoreRise from where it let go (at zero: only opens the claw)
  *   L1 / L2       lift up / down a level - LEVEL_1 is on the front, every other level goes to the back.
  *                 From MATCHLOADING: lift up with the arm at FRONT_SCORING_ANGLE, then arm to FRONT_LEVEL_ANGLE
  *   L1 + L2       toggle Front / Back - keeps the same level (zero or LEVEL_1 go to back LEVEL_2).
  *                 The only way to the front LEVEL_2 / LEVEL_3.
  *                 Press both within chordWindow (100ms) of each other.
- *   UP            lift to LOADING_HEIGHT, arm to LOADING_ANGLE
- *   A             lift to MATCHLOADING_HEIGHT and arm to FRONT_ANGLE at full power, both at once
- *   X / B         raw lift up / down (hold)
- *   RIGHT / DOWN  raw pivot arm control (hold to move, release to hold angle)
+ *   RIGHT         lift to LOADING_HEIGHT, arm to LOADING_ANGLE (all the way back)
+ *   B             lift to MATCHLOADING_HEIGHT and arm to FRONT_ANGLE at full power, both at once
+ *   X / A         raw lift up / down (hold)
  *   Y             open / close claw
- *   B + DOWN      run the auton (only off a comp switch - see ez_template_extras)
+ *   UP            same as B, but the lift goes MATCHLOADING_UP above MATCHLOADING_HEIGHT.  Waits chordWindow for
+ *                 X first, so UP + X never moves the lift
+ *   UP + X        start of skills, from the skills starting spot: places the preload, then picks up and scores the
+ *                 ground pin (LEVEL_1) and the next pin (LEVEL_2) on goal 1.  Stops at the goal with the claw open.
+ *                 The sticks do nothing until it's done
  */
 void opcontrol() {
   chassis.drive_brake_set(pros::E_MOTOR_BRAKE_COAST);
   open_claw_on_disable = false;  // only the disable right after wall_to_ground_auto() opens the claw
-  telemetry.timerClear();  // a disable mid-skills kills this task before timerStop(), so the timer would keep counting
-  lift.pivotSpeed = 127;   // autons drop it to 60 for some moves - an auton cut off there would leave driver's arm slow
+  lift.pivotSpeed = 127;  // autons drop it to 60 for some moves - an auton cut off there would leave driver's arm slow
 
   // Don't reset lift.isBackMode here - opcontrol restarts after every disable / enable, and the
   // lift would drive itself from back LEVEL_2-3 to the front.  The level buttons set the side.
 
-  const int chordWindow = 100;  // ms a tap waits for the other button of its pair (L1 + L2, Y + A)
+  const int chordWindow = 100;  // ms a tap waits for the other button of its pair (L1 + L2)
 
   // L1 / L2 tap tracking - see "Lift Levels" below
   bool l1Last = false;
@@ -351,87 +339,57 @@ void opcontrol() {
   int pendingTap = 0;    // 1 = L1 waiting to go up a level, -1 = L2 waiting to go down, 0 = none
   int tapTime = 0;       // ms the pending tap has waited
 
-  // Y + A tap tracking - see "Driver Control Toggle" below.  Starts on, so a disable / enable on
-  // the field always gives the driver the robot.
-  bool driverEnabled = true;
-  bool yLast = false;
-  bool aLast = false;
-  bool faceToggled = false;  // Y + A already toggled - let go of both before the next toggle or tap
-  int pendingFace = 0;       // 1 = Y waiting to toggle the claw, 2 = A waiting to matchload, 0 = none
-  int faceTime = 0;          // ms the pending Y / A tap has waited
-  bool downLast = false;     // DOWN's edge is tracked here, every frame, so holding DOWN (pivot) while
-                             // turning driver control off doesn't start the auton
+  bool skillsMacroRan = false;  // UP + X ran - driver waits for both to be let go, so a held X doesn't raise the lift
+  bool upLast = false;
+  bool upPending = false;  // UP tapped, waiting chordWindow for X before it moves the lift
+  int upTapTime = 0;       // ms the UP tap has waited
+
+  // B (above 0) and UP (above MATCHLOADING_UP): open the claw and swing the arm to FRONT_ANGLE at full power while the
+  // lift goes to MATCHLOADING_HEIGHT + above - auton's MATCHLOADING waits for the lift.  Pressed again at the same
+  // height, the claw closes by itself once it sees a pin and lifts the arm out of the loader
+  auto matchload = [](double above) {
+    claw.set(true);
+    if (lift.state == Lift::MATCHLOADING && lift.matchloadAbove == above) claw_autoclose(5000, true);
+    lift.matchloadDriver(above);
+  };
 
   while (true) {
-    // Driver Control Toggle (Y + A)
-    // Same as L1 + L2: a Y or A tap waits until it's let go, or chordWindow ms, before it goes through.
-    // If the other button comes down in that time it's a toggle instead, so the toggle never moves the claw first.
-    bool y = controller.get_digital(DIGITAL_Y);
-    bool a = controller.get_digital(DIGITAL_A);
-    int faceTap = 0;  // the tap that goes through this frame: 1 = Y, 2 = A, 0 = none
-    if (y && a) {
-      if (!faceToggled) {
-        driverEnabled = !driverEnabled;
-        if (!driverEnabled) {
-          // Nothing below runs while driver control is off, so stop whatever the driver was holding
-          chassis.drive_set(0, 0);
-          toggleMotor.move(0);
-          lift.pivotRawPower = 0;
-          if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN) lift.set(Lift::RAW_HOLD);
-          pendingTap = 0;
-        } else {
-          telemetry.timerClear();  // back to the run number and battery
-        }
-        controller.rumble(driverEnabled ? ".." : "-");
-        telemetry.event("driver control %s", driverEnabled ? "ON" : "OFF - DOWN runs skills");
-      }
-      faceToggled = true;
-      pendingFace = 0;
-    } else if (!y && !a) {
-      faceToggled = false;
+    // Skills first three pins (UP + X).  Put the robot on the skills starting spot first.  Driver gets the robot
+    // back once it's done.  Checked before everything else so X doesn't also move the lift while held
+    bool up = controller.get_digital(DIGITAL_UP);
+    bool x = controller.get_digital(DIGITAL_X);
+    if (up && x && !skillsMacroRan) {
+      skills_first_three_pins_driver();
+      skillsMacroRan = true;
+      upPending = false;
     }
-    if (!faceToggled) {
-      if (pendingFace != 0) {
-        faceTime += ez::util::DELAY_TIME;
-        bool held = pendingFace == 1 ? y : a;
-        if (!held || faceTime >= chordWindow) {
-          faceTap = pendingFace;
-          pendingFace = 0;
-        }
+    if (skillsMacroRan) {
+      if (up || x) {
+        pros::delay(ez::util::DELAY_TIME);
+        continue;
       }
-      if (y && !yLast) {
-        pendingFace = 1;
-        faceTime = 0;
-      } else if (a && !aLast) {
-        pendingFace = 2;
-        faceTime = 0;
-      }
+      skillsMacroRan = false;
     }
-    yLast = y;
-    aLast = a;
 
-    bool down = controller.get_digital(DIGITAL_DOWN);
-    bool downPressed = down && !downLast;
-    downLast = down;
-
-    // Driver control off: DOWN runs the skills auton (autonomous() calls skillz).  Works on a comp switch too.
-    if (!driverEnabled) {
-      if (downPressed) {
-        pros::motor_brake_mode_e_t preference = chassis.drive_brake_get();
-        telemetry.timerStart();  // controller line 1 counts up, then holds the final time
-        autonomous();
-        telemetry.timerStop();
-        chassis.drive_brake_set(preference);
+    // UP alone - B's matchload, MATCHLOADING_UP higher.  Like the L1 / L2 taps, it waits until it's let go, or
+    // chordWindow ms.  X down in that time runs the skills macro above instead
+    if (up && !upLast) {
+      upPending = true;
+      upTapTime = 0;
+    } else if (upPending) {
+      upTapTime += ez::util::DELAY_TIME;
+      if (!up || upTapTime >= chordWindow) {
+        matchload(lift.MATCHLOADING_UP);
+        upPending = false;
       }
-      pros::delay(ez::util::DELAY_TIME);
-      continue;
     }
+    upLast = up;
 
     ez_template_extras();
 
     chassis.opcontrol_arcade_standard(ez::SPLIT);
 
-    if (controller.get_digital_new_press(DIGITAL_LEFT))
+    if (controller.get_digital_new_press(DIGITAL_DOWN))
       lift.driverScore();  // down driverScoreDrop, open the claw, then all the way down
     if (controller.get_digital_new_press(DIGITAL_R2))
       lift.score();
@@ -481,40 +439,23 @@ void opcontrol() {
     l1Last = l1;
     l2Last = l2;
 
-    if (controller.get_digital_new_press(DIGITAL_UP))
+    if (controller.get_digital_new_press(DIGITAL_RIGHT))
       lift.set(Lift::LOADING);
 
-    // Matchload (A) - goes through from the Y + A tap tracking above
-    if (faceTap == 2) {
-      claw.set(true);
-      if (lift.state == Lift::MATCHLOADING) {
-        claw_autoclose(5000, true);
-      }
-      lift.matchloadDriver();  // arm swings at full power while the lift goes down - auton's MATCHLOADING waits for the lift
-    }
+    // Matchload (B)
+    if (controller.get_digital_new_press(DIGITAL_B)) matchload(0);
 
-    // Raw Lift (X up / B down)
-    // Only set() on the change - set() drops the manual arm hold, so calling it every frame
-    // would make the arm spring back after RIGHT / DOWN while X or B is held
+    // Raw Lift (X up / A down).  Only set() on the change, so the lift isn't re-targeted every frame while held
     if (controller.get_digital(DIGITAL_X)) {
       if (lift.state != Lift::RAW_UP) lift.set(Lift::RAW_UP);
-    } else if (controller.get_digital(DIGITAL_B) && !down) {
+    } else if (controller.get_digital(DIGITAL_A)) {
       if (lift.state != Lift::RAW_DOWN) lift.set(Lift::RAW_DOWN);
     } else if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN) {
       lift.set(Lift::RAW_HOLD);
     }
 
-    // Manual Pivot (Hold to move, release to lock angle)
-    if (controller.get_digital(DIGITAL_RIGHT)) {
-      lift.pivotRawPower = -90;
-    } else if (down && !controller.get_digital(DIGITAL_B)) {
-      lift.pivotRawPower = 90;
-    } else {
-      lift.pivotRawPower = 0;
-    }
-
-    // Claw Toggle (Y) - goes through from the Y + A tap tracking above
-    if (faceTap == 1) {
+    // Claw Toggle (Y)
+    if (controller.get_digital_new_press(DIGITAL_Y)) {
       claw.set(!claw.get());
     }
 

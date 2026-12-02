@@ -66,12 +66,6 @@ std::atomic<int> stepCount{0};
 std::atomic<int> scoreCount{0};
 std::atomic<bool> flushNow{false};  // write to the SD card on the next loop instead of waiting for flushMs
 std::atomic<bool> rumblePending{false};
-// Skills timer on controller line 1 - see timerStart().  Its own clock, not autonStartMs: on a comp switch
-// updateMode() calls an auton started from driver cut off right away
-enum TimerState { TIMER_OFF, TIMER_RUNNING, TIMER_STOPPED };
-std::atomic<int> timerState{TIMER_OFF};
-std::atomic<uint32_t> timerStartMs{0};
-std::atomic<uint32_t> timerStopMs{0};
 
 // ---------------------------------------------------------------------------
 // Only the telemetry task touches these
@@ -116,12 +110,6 @@ int nextLine = 0;
 
 double clean(double v) { return std::isfinite(v) ? v : NAN; }
 double clean(int32_t v) { return v == PROS_ERR ? NAN : static_cast<double>(v); }  // PROS_ERR - unplugged
-
-// Rotation sensor in degrees, NAN if it's unplugged
-double rotationDeg(pros::Rotation& sensor) {
-  int32_t raw = sensor.get_position();
-  return raw == PROS_ERR ? NAN : raw / 100.0;
-}
 
 bool sided(Lift::LiftState s) { return s == Lift::LEVEL_2 || s == Lift::LEVEL_3; }
 const char* sideText(Lift::LiftState s, bool back) { return sided(s) ? (back ? " back" : " front") : ""; }
@@ -401,7 +389,7 @@ void watchLift(uint32_t now) {
       char cycle[24] = "";
       if (lastScoreMs != 0) snprintf(cycle, sizeof(cycle), "  cycle %.1f s", (now - lastScoreMs) / 1000.0);
       telemetry.log("SCORE", "score #%d from %s%s  lift %.0f%s", ++scoreCount, Lift::stateName(lift.level),
-                    sideText(lift.level, back), rotationDeg(liftRotation), cycle);
+                    sideText(lift.level, back), lift.height(), cycle);
       lastScoreMs = now;
     } else {
       telemetry.log("LIFT", "%s%s -> %s%s", Lift::stateName(lastLift), sideText(lastLift, lastBack),
@@ -414,7 +402,7 @@ void watchLift(uint32_t now) {
   }
 
   if (!liftArrived) {
-    double pos = rotationDeg(liftRotation);
+    double pos = lift.height();
     if (std::isfinite(pos) && std::abs(pos - lift.targetHeight()) <= lift.waitTolerance) {
       liftArrived = true;
       telemetry.log("LIFT", "at %s%s in %lu ms", Lift::stateName(s), sideText(s, back), (unsigned long)(now - liftSetMs));
@@ -563,8 +551,8 @@ void writeRow(uint32_t now) {
   double e1, e2;
   modeErrors(dm, e1, e2);
   Lift::LiftState s = lift.state;
-  double liftPos = rotationDeg(liftRotation);
-  double armPos = rotationDeg(pivotRotation);
+  double liftPos = lift.height();
+  double armPos = lift.armAngle();
   double liftTgt = clean(lift.targetHeight());
   double armTgt = clean(lift.armTarget());
   double batt = pros::battery::get_capacity();
@@ -653,12 +641,7 @@ void controllerTick(uint32_t now) {
 
   char text[3][16];
   double batt = pros::battery::get_capacity();
-  int timer = timerState;
-  if (timer != TIMER_OFF) {
-    uint32_t end = timer == TIMER_RUNNING ? now : timerStopMs.load();
-    double secs = (end - timerStartMs) / 1000.0;
-    snprintf(text[0], sizeof(text[0]), timer == TIMER_RUNNING ? "SKILLS %.1fs" : "DONE %.1fs", secs);
-  } else if (telemetry.run >= 0)
+  if (telemetry.run >= 0)
     snprintf(text[0], sizeof(text[0]), "RUN %d  %.0f%%", telemetry.run, batt);
   else
     snprintf(text[0], sizeof(text[0]), "NO SD  %.0f%%", batt);
@@ -866,19 +849,6 @@ void Telemetry::alert(const char* fmt, ...) {
 }
 
 bool Telemetry::autonRunning() { return inAuton; }
-
-void Telemetry::timerStart() {
-  timerStartMs = pros::millis();
-  timerState = TIMER_RUNNING;
-}
-
-void Telemetry::timerStop() {
-  if (timerState != TIMER_RUNNING) return;
-  timerStopMs = pros::millis();
-  timerState = TIMER_STOPPED;
-}
-
-void Telemetry::timerClear() { timerState = TIMER_OFF; }
 
 void Telemetry::log(const char* kind, const char* fmt, ...) {
   va_list args;

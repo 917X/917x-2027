@@ -20,8 +20,7 @@
 //   terminal     alerts (marked !!), plus auton / driver start and end and your own event() lines.
 //                printAll = true prints everything, like the SD card gets
 //   controller   alerts for a few seconds (15 characters at a time), then anything still wrong
-//                (unplugged, hot), then "ok".  Line 1 is the run number and battery (or the skills timer -
-//                timerStart()), line 2 the lift state.
+//                (unplugged, hot), then "ok".  Line 1 is the run number and battery, line 2 the lift state.
 //                Hardware problems rumble it.
 //
 // One file per program start, and the number goes up every time.  Write it down next to what happened
@@ -47,11 +46,6 @@ class Telemetry {
   void alert(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
   void log(const char* kind, const char* fmt, ...) __attribute__((format(printf, 3, 4)));  // file only, your own type column
   bool autonRunning();  // between autonStart() and autonEnd() (or the field cutting it off)
-  // Stopwatch on controller line 1, in place of the run number and battery: "SKILLS 23.4s" counting up,
-  // then "DONE 41.2s" after timerStop() until timerClear().  opcontrol runs it for skills started with DOWN
-  void timerStart();
-  void timerStop();
-  void timerClear();
 
   int run = -1;            // this program's file number, -1 when there's no SD card
   int rowMs = 50;          // ms between rows in the file

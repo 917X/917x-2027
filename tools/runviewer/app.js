@@ -259,7 +259,7 @@ const store = {
 };
 
 const S = {
-  list: null, version: '', seen: new Set(), fresh: new Set(), cache: new Map(), token: 0,
+  list: null, version: '', seen: new Set(), fresh: new Set(), cache: new Map(), stratCache: new Map(), token: 0,
   view: 'run', run: null, part: null, search: '', eventsAll: false, routing: false, shownHash: null,
   charts: store.get('charts2', {}),  // kind of part -> chart ids "Look closer" shows
   spikes: store.get('spikes', { on: false, level: 'med' }),
@@ -572,6 +572,18 @@ function getRun(name) {
     .then((text) => parseRun(text, name));
   S.cache.set(name, { key, promise });
   promise.catch(() => S.cache.delete(name));
+  return promise;
+}
+
+function getStrat(name) {
+  const info = S.list && S.list.runs.find((r) => r.name === name);
+  const key = info ? `${info.size}:${info.mtime}` : '';
+  const hit = S.stratCache.get(name);
+  if (hit && hit.key === key) return hit.promise;
+  const promise = fetch(`api/strat?name=${encodeURIComponent(name)}`, { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : {}))
+    .catch(() => ({}));
+  S.stratCache.set(name, { key, promise });
   return promise;
 }
 
@@ -1424,8 +1436,10 @@ async function showRun(name, part = null) {
   renderSidebar();
   const token = ++S.token;
   clearMain().append(h('div', { class: 'loading' }, `Loading ${runLabel(name)}…`));
-  let run;
-  try { run = await getRun(name); } catch (e) {
+  let run, stratMap = {};
+  try {
+    [run, stratMap] = await Promise.all([getRun(name), getStrat(name)]);
+  } catch (e) {
     if (token === S.token) clearMain().append(h('div', { class: 'empty-state' }, h('h2', {}, e.message)));
     return;
   }
@@ -1455,13 +1469,20 @@ async function showRun(name, part = null) {
   const issues = findings.flatMap((f) => f.times.map((tm) => ({ t: instantOf(tm), f, tm }))).sort((x, y) => x.t - y.t);
   const moment = (tm, f) => {
     const k = issues.findIndex((x) => x.f === f && Math.abs(x.t - instantOf(tm)) < 1e-6);
-    openMoment(run, instantOf(tm), { issues, k, span: spanFor(tm), reports });
+    openMoment(run, instantOf(tm), { issues, k, span: spanFor(tm), reports, stratMap });
   };
   const view = runField(run, P, a, b, rep, side);
-  const closer = runCloser(run, P, a, b, view, (x) => openMoment(run, x, { issues, reports }));
+  const closer = runCloser(run, P, a, b, view, (x) => openMoment(run, x, { issues, reports, stratMap }));
   const st = rangeStats(run, a, b);
   left.append(findingsCard(run, findings, okLines(run, P ? [P] : run.parts, P ? (rep ? [rep] : []) : [...reports.values()], st), closer.focus, moment));
   left.append(tiles(run, P, a, b, rep, st));
+  const stratParts = P ? (stratMap && stratMap[String(P.i)] ? [[P, stratMap[String(P.i)]]] : [])
+    : run.parts.filter((p) => p.mode === 'A' && stratMap && stratMap[String(p.i)]).map((p) => [p, stratMap[String(p.i)]]);
+  for (const [sp, sr] of stratParts) {
+    left.append(stratDiagnosisPanel(run, sp, sr, !P, closer.focus, view, (t0, t1) => openMoment(run, t0, {
+      issues, span: Math.max(1.5, Math.min(6, (t1 - t0) / 2 + 1)), reports, stratMap,
+    })));
+  }
   if (rep) left.append(stepsPanel(run, P, rep, closer.focus, view));
   if (!P) left.append(partsPanel(run, findingsOf));
   left.append(closer.el, eventsFold(run, a, b, closer.focus).el);
@@ -1748,6 +1769,162 @@ function stepNotes(evs) {
     }
   }
   return out;
+}
+
+function stratDiagnosisPanel(run, p, sr, showPartLabel, focus, view, onMoment) {
+  const sev = sr.verdict === 'failed' ? 'bad' : sr.verdict === 'degraded' ? 'warn' : 'good';
+  const verdictLabel = sr.verdict === 'failed' ? 'FAILED' : sr.verdict === 'degraded' ? 'ISSUES' : 'PASSED';
+  const codeLoc = sr.matchedCode && sr.file ? `${sr.file}:${sr.lineStart}-${sr.lineEnd}` : null;
+
+  const pills = [];
+  pills.push(h('span', { class: `strat-pill${sr.abortedEarly ? ' bad' : ''}` },
+    `Steps: ${sr.stepsExecuted}/${sr.stepsExpected}`));
+  if (sr.grabs && sr.grabs.expected > 0) {
+    pills.push(h('span', { class: `strat-pill${sr.grabs.failed > 0 ? ' bad' : ' good'}` },
+      `Grabs: ${sr.grabs.ok} ok${sr.grabs.failed ? ` · ${sr.grabs.failed} failed` : ''}`));
+  }
+  if (sr.scores && sr.scores.expected > 0) {
+    const scoreBad = sr.scores.empty > 0 || sr.scores.missed > 0;
+    const parts = [`${sr.scores.confirmed} confirmed`];
+    if (sr.scores.empty) parts.push(`${sr.scores.empty} empty`);
+    if (sr.scores.missed) parts.push(`${sr.scores.missed} missed`);
+    pills.push(h('span', { class: `strat-pill${scoreBad ? ' bad' : ' good'}` }, `Scores: ${parts.join(' · ')}`));
+  }
+  pills.push(h('span', { class: `strat-pill${sr.pointsOff > 0 ? ' warn' : ''}` },
+    `Points/angles off: ${sr.pointsOff}`));
+
+  const el = h('section', { class: 'panel strat-panel' },
+    h('div', { class: 'strat-head' },
+      h('div', { class: 'strat-title-wrap' },
+        h('h2', { class: 'panel-title' }, `Strat diagnosis: ${sr.stratName}${showPartLabel ? ` · ${p.label}` : ''}`),
+        codeLoc ? h('span', { class: 'strat-code mono' }, codeLoc)
+          : h('span', { class: 'strat-code muted' }, 'not matched in src/autons.cpp')),
+      h('span', { class: `strat-verdict ${sev}` }, sevIcon(sev), verdictLabel)),
+    h('div', { class: 'strat-pills' }, pills));
+
+  // First failure / root cause callout
+  if (sr.rootCause) {
+    const rc = sr.rootCause;
+    const rcSev = sr.verdict === 'failed' ? 'bad' : 'warn';
+    const causeList = (rc.causes || []).length
+      ? h('ul', { class: 'strat-causes' }, rc.causes.map((c) => h('li', {},
+        h('div', {}, h('b', {}, 'Possible cause: '), c.brief, h('span', { class: 'muted' }, ` — ${c.detail}`)),
+        c.fix ? h('div', { class: 'strat-fix' }, h('b', {}, 'Try: '), c.fix) : null)))
+      : null;
+
+    el.append(h('div', { class: `strat-rc ${rcSev}` },
+      h('div', { class: 'strat-rc-head' },
+        sevIcon(rcSev),
+        h('span', { class: 'strat-rc-tag' }, sr.verdict === 'failed' ? 'FIRST FAILURE' : 'FIRST WARNING'),
+        h('b', {}, `Step ${rc.stepN}: “${rc.stepName}”`),
+        rc.codeLoc ? h('span', { class: 'strat-code mono' }, rc.codeLoc) : null,
+        h('span', { class: 'muted' }, `at ${fmtTime(rc.relT)} in`)),
+      h('p', { class: 'strat-rc-what' }, rc.what),
+      rc.detail ? h('p', { class: 'strat-rc-detail muted' }, rc.detail) : null,
+      causeList,
+      h('div', { class: 'f-when' },
+        h('button', {
+          type: 'button', class: 'when', title: 'Open the charts at this step',
+          onclick: () => focus(rc.t0, rc.t1, rc.look && rc.look.length ? rc.look : ['pos', 'drive', 'err', 'claw'], rc.t0),
+        }, `Show me · ${fmtTime(rc.relT)} in`),
+        onMoment ? h('button', {
+          type: 'button', class: 'when all', title: 'Every chart and reading at this moment, and Ask AI',
+          onclick: () => onMoment(rc.t0, rc.t1),
+        }, 'All graphs at this moment') : null)));
+  }
+
+  // Unreached steps callout
+  if (sr.abortedEarly && sr.unreached && sr.unreached.length) {
+    el.append(h('div', { class: 'strat-unreached' },
+      h('b', {}, `Stopped early — never reached ${plural(sr.unreached.length, 'step')}: `),
+      sr.unreached.map((u) => `#${u.n} “${u.name}”`).join(', ')));
+  }
+
+  // Step-by-step correlation table
+  const statusMap = {
+    ok: ['good', 'OK'],
+    warn: ['warn', 'WARN'],
+    fail: ['bad', 'FAIL'],
+    skipped: ['skip', 'SKIP'],
+  };
+
+  const rows = (sr.steps || []).map((s) => {
+    const [sCls, sLbl] = statusMap[s.status] || ['skip', s.status];
+    const skipped = s.status === 'skipped';
+
+    // Target / point accuracy cell
+    const ptItems = [];
+    for (const mv of (s.moves || [])) {
+      const mCls = mv.status === 'fail' ? 'flag-text' : mv.status === 'warn' ? 'warn-text' : 'muted';
+      const tgt = finite(nn(mv.tx)) && finite(nn(mv.ty)) ? `(${mv.tx}, ${mv.ty})`
+        : finite(nn(mv.th)) ? `${mv.th}°` : '';
+      const txt = mv.miss ? `${mv.mode}${tgt ? ` ${tgt}` : ''}: ${mv.miss}` : `${mv.mode}${tgt ? ` ${tgt}` : ''} ok`;
+      ptItems.push(h('div', {
+        class: `strat-mv ${mCls}`,
+        title: finite(nn(mv.ex)) ? `Ended at (${mv.ex}, ${mv.ey}) facing ${mv.eth}°` : '',
+      }, txt));
+    }
+    for (const rs of (s.resets || [])) {
+      const big = Math.abs(rs.delta) >= 2.0;
+      ptItems.push(h('div', { class: `strat-mv ${big ? 'warn-text' : 'muted'}`, title: rs.msg },
+        `DIST ${rs.sensor} ${rs.delta >= 0 ? '+' : ''}${rs.delta.toFixed(1)} in`));
+    }
+    if (!ptItems.length && !skipped) {
+      const programmed = (s.targets || []).map((tg) => (tg.kind === 'PTP' ? `PTP (${tg.x}, ${tg.y})` : tg.kind === 'TURN' ? `TURN ${tg.angle}°` : tg.kind)).slice(0, 2);
+      ptItems.push(h('span', { class: 'muted' }, programmed.length ? programmed.join(' · ') : '–'));
+    }
+
+    // Grab / Score outcome cell
+    const gsItems = [];
+    if (s.grab) {
+      gsItems.push(h('span', { class: `ev ${s.grab.ok ? 'good' : 'bad'}` },
+        sevIcon(s.grab.ok ? 'good' : 'bad'), s.grab.text));
+    }
+    if (s.score) {
+      gsItems.push(h('span', { class: `ev ${s.score.ok ? 'good' : 'bad'}` },
+        sevIcon(s.score.ok ? 'good' : 'bad'), s.score.text));
+    }
+
+    // Issues & causes cell
+    const icItems = [];
+    for (const iss of (s.issues || [])) {
+      icItems.push(h('div', { class: iss.sev === 'fail' ? 'flag-text' : 'warn-text', title: iss.detail || '' },
+        sevIcon(iss.sev === 'fail' ? 'bad' : 'warn'), iss.title));
+    }
+    for (const c of (s.causes || []).slice(0, 2)) {
+      icItems.push(h('div', { class: 'cause', title: `${c.detail}${c.fix ? `  Try: ${c.fix}` : ''}` },
+        `likely: ${c.brief}`));
+    }
+
+    const look = [...new Set(['pos', 'drive', 'err', 'claw', ...(s.causes || []).flatMap((c) => c.look || [])])];
+    return h('tr', {
+      class: `${skipped ? 'strat-skip' : 'click'}${s.status === 'fail' ? ' flag' : s.status === 'warn' ? ' warn' : ''}`,
+      title: skipped ? 'This step in src/autons.cpp was never reached' : 'Click to see this step in the charts · hover to highlight on the field',
+      onclick: skipped ? null : () => focus(s.absT0, s.absT1, look, s.absT0),
+      onmouseenter: skipped ? null : () => view.step({ n: s.n, name: s.name }, s.absT0, s.absT1),
+      onmouseleave: skipped ? null : () => view.unstep(),
+    },
+    h('td', { class: 'n' }, String(s.n)),
+    h('td', { class: 'wrap' },
+      h('div', { class: 'strat-step-name' }, s.name),
+      h('div', { class: 'strat-step-meta muted' }, [
+        s.lineStart ? `L${s.lineStart}` : null,
+        !skipped && finite(nn(s.dur)) ? `${fmtTime(s.dur)} (@ ${fmtTime(s.t0)})` : null,
+      ].filter(Boolean).join(' · '))),
+    h('td', {}, h('span', { class: `strat-st ${sCls}` }, sLbl)),
+    h('td', { class: 'wrap' }, ptItems.length ? ptItems : h('span', { class: 'muted' }, '–')),
+    h('td', { class: 'wrap happened' }, gsItems.length ? gsItems : h('span', { class: 'muted' }, '–')),
+    h('td', { class: 'wrap' }, icItems.length ? icItems : h('span', { class: 'muted' }, skipped ? 'unreached' : '–')));
+  });
+
+  el.append(
+    h('p', { class: 'panel-sub' }, 'Correlates telemetry against programmed steps, coordinates, grabs, and scores in src/autons.cpp.  Hover a step to see it on the field; click it to zoom the charts.'),
+    h('div', { class: 'scroll-x' }, h('table', { class: 'grid strat-steps' },
+      h('tr', {},
+        h('th', {}, '#'), h('th', {}, 'Strat step'), h('th', {}, 'Status'),
+        h('th', {}, 'Points / Moves'), h('th', {}, 'Grab / Score'), h('th', {}, 'Issues & possible causes')),
+      rows)));
+  return el;
 }
 
 function stepsPanel(run, P, rep, focus, view) {
@@ -2112,9 +2289,29 @@ async function otherRunsContext(run, t, issue, reports) {
 }
 
 // Everything the AI gets about one moment, as text - this run's readings, then the other runs
-async function momentContext(run, t, issue, reports) {
+async function momentContext(run, t, issue, reports, stratMap = null) {
   const p = partAt(run, t);
   const L = [`${runLabel(run.name)}${p ? `, ${p.label} (${MODE_NAME[p.mode] || p.mode})` : ''}.  The moment is ${p ? `${(t - p.t0).toFixed(2)} s into it` : `${t.toFixed(2)} s into the run`}.`];
+  const sr = p && stratMap ? stratMap[String(p.i)] : null;
+  if (sr) {
+    L.push('', `Strat correlation (${sr.stratName}${sr.matchedCode && sr.file ? `, ${sr.file}:${sr.lineStart}-${sr.lineEnd}` : ''}): verdict ${sr.verdict.toUpperCase()}, steps ${sr.stepsExecuted}/${sr.stepsExpected}, grabs ${sr.grabs.ok} ok / ${sr.grabs.failed} failed, scores ${sr.scores.confirmed} confirmed / ${sr.scores.empty} empty / ${sr.scores.missed} missed, points/angles off ${sr.pointsOff}.`);
+    if (sr.rootCause) {
+      const rc = sr.rootCause;
+      L.push(`First failure in strat: Step ${rc.stepN} “${rc.stepName}” (${rc.codeLoc || '?'} at ${rc.relT}s): ${rc.what}. ${rc.detail || ''}`);
+      for (const c of (rc.causes || []).slice(0, 3)) L.push(`  - possible cause: ${c.brief} (${c.detail})`);
+    }
+    if (sr.abortedEarly && sr.unreached && sr.unreached.length) {
+      L.push(`Unreached steps (${sr.unreached.length}): ${sr.unreached.map((u) => `#${u.n} ${u.name}`).join(', ')}.`);
+    }
+    const activeStep = (sr.steps || []).find((s) => s.status !== 'skipped' && s.absT0 <= t + 0.05 && t <= s.absT1 + 0.05);
+    if (activeStep) {
+      const bits = [activeStep.status.toUpperCase()];
+      if (activeStep.grab) bits.push(`grab: ${activeStep.grab.text}`);
+      if (activeStep.score) bits.push(`score: ${activeStep.score.text}`);
+      for (const iss of activeStep.issues || []) bits.push(iss.title);
+      L.push(`At this moment, strat is in Step ${activeStep.n} “${activeStep.name}”${activeStep.lineStart ? ` (src/autons.cpp:${activeStep.lineStart})` : ''}: ${bits.join(' | ')}.`);
+    }
+  }
   if (issue) {
     const dt = issue.t - t;
     L.push(`The viewer flagged: ${issue.f.title}${Math.abs(dt) > 0.02 ? ` (flagged at ${fmtRel(dt)} from this moment)` : ''}.`);
@@ -2258,7 +2455,7 @@ function closeMoment() {
 }
 
 // issues: [{ t, f }] sorted by t - the findings on the page, one per time.  k: which one t is, -1 for none
-function openMoment(run, t, { issues = [], k = -1, span = 2, reports = null } = {}) {
+function openMoment(run, t, { issues = [], k = -1, span = 2, reports = null, stratMap = null } = {}) {
   closeMoment();
   let at = t, cur = k >= 0 ? issues[k] : null;
   const g = M.group = new TimeGroup();
@@ -2272,7 +2469,7 @@ function openMoment(run, t, { issues = [], k = -1, span = 2, reports = null } = 
   const doingEl = h('section', { class: 'm-sec' });
   const readEl = h('section', { class: 'm-sec' });
   const eventsEl = h('section', { class: 'm-sec' });
-  const ai = aiBox(() => momentContext(run, at, cur, reports));
+  const ai = aiBox(() => momentContext(run, at, cur, reports, stratMap));
   const grid = h('div', { class: 'm-grid' });
 
   M.el = h('div', { class: 'moment', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Everything at this moment' },
@@ -2556,7 +2753,7 @@ async function showCompare() {
   const g = groups.find((x) => x.sig === S.cmp.sig) || groups[0];
   const on = cmpSelection(g);
   const items = on.map((s) => ({ ...g.items.find((it) => it.run === s.run && it.part === s.part), slot: s.slot, color: THEME.series[s.slot] }))
-    .sort((p, q) => p.mtime - q.mtime || p.part - q.part);  // oldest to newest
+    .sort((p, q) => p.mtime - q.mtime || p.run.localeCompare(q.run) || p.part - q.part);  // oldest to newest
 
   main.append(h('section', { class: 'panel cmp-pick' },
     groups.length > 1

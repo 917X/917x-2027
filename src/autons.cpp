@@ -603,7 +603,7 @@ void driver_side_three_pin() {
   double target = lift.ZERO_HEIGHT;
   double tolerance = 25.0;  // degrees
 
-  while (std::abs((lift.liftRotation.get_position() / 100.0) - target) > tolerance) {
+  while (std::abs(lift.height() - target) > tolerance) {
     pros::delay(10);
   }
 
@@ -663,30 +663,37 @@ void test_autoclose() {
 // the robot sitting through.  If something gets less consistent, put that one knob back toward the old
 // value in its comment - they're independent.
 // ---------------------------------------------------------------------------
-const int SKILLS_GRIP_MS = 150;                 // claw closed on a matchload -> start pulling it out.  Old: waited for the drive
-                                                // into the loader to finish, then 500 ms - ~0.9 s after the claw had closed
-const int SKILLS_GRAB_TIMEOUT_MS = 1400;        // no pin by then (1.8 s into the drive, same as the old wait) -> pull out anyway
-const double SKILLS_PULL_OUT_IN = 4;            // inches it backs out of the loader at the old 40 before speeding up
-const int SKILLS_BACKOUT_SPEED = 90;            // the rest of the back-out.  Old: 40 the whole way
-const int SKILLS_GOAL_FAST_SPEED = 90;          // backing into a goal...  Old: 50 the whole way
-const double SKILLS_GOAL_SLOW_IN = 12;          // ...then 50 for the last this-many inches of the drive, so it hits the goal like before
-const int SKILLS_GOAL1_FAST_SPEED = 60;         // goal 1 backs in slower than SKILLS_GOAL_FAST_SPEED.  Was 90, then 70
-const double SKILLS_GOAL2_PIN2_ARM_UP = 4;      // goal 2's front LEVEL_1 pin: arm at FRONT_LEVEL_ANGLE + this.  Was 0
-const double SKILLS_GOAL2_PIN2_PICKUP_UP = 60;  // ...lift this much over MATCHLOADING_HEIGHT picking it up.  Was 0, then 30
-const double SKILLS_GOAL2_PIN2_SCORE_UP = 50;   // ...and this much over LEVEL_1_HEIGHT scoring it.  Was 0
-const int SKILLS_LOADER_FAST_SPEED = 70;        // into the matchloader...  Old: 40 the whole way
-const double SKILLS_LOADER_FAST_IN = 5;         // ...for this many inches, then 40 for the rest
-const int SKILLS_STOPPED_RPM = 5;               // backing into a goal: both drive sides under this...
-const int SKILLS_STOPPED_MS = 60;               // ...for this long counts as stopped against it.  Old: EZ's exit conditions
-const int SKILLS_SCORE_DROP_SPEED = 90;         // lift.scoreDropSpeed during skills (sawpKinda uses 90 too).  Old: 50
-const int SKILLS_FRONT_FAST_SPEED = 70;         // driving at the front of goal 2...  Old: 40 the whole way
-const double SKILLS_FRONT_SLOW_IN = 8;          // ...then 40 once it's this close to where it sets the pin
-const int SKILLS_SETTLE_BEFORE_SCORE_MS = 100;  // at a goal, before lift.score().  skills_back_into_goal already waited
-                                                // SKILLS_STOPPED_MS for it to stop.  Was 500, then 200
-const int SKILLS_RELEASE_MS = 120;              // lift.scoreReleaseTime during skills: claw opens -> score is done.  Old: 200
-const int SKILLS_AFTER_SCORE_MS = 50;           // after scoring, before driving off.  Was 250, then 100.  With SKILLS_RELEASE_MS
-                                                // the claw has been open 170 ms when it drives off (was 300) - if it drags a
-                                                // pin off the goal, put this one back first
+const int SKILLS_GRIP_MS = 150;                      // claw closed on a matchload -> start pulling it out.  Old: waited for the drive
+                                                     // into the loader to finish, then 500 ms - ~0.9 s after the claw had closed
+const int SKILLS_GRAB_TIMEOUT_MS = 1400;             // no pin by then (1.8 s into the drive, same as the old wait) -> pull out anyway
+const double SKILLS_PULL_OUT_IN = 4;                 // inches it backs out of the loader at the old 40 before speeding up
+const int SKILLS_BACKOUT_SPEED = 90;                 // the rest of the back-out.  Old: 40 the whole way
+const int SKILLS_GOAL_FAST_SPEED = 90;               // backing into a goal...  Old: 50 the whole way
+const double SKILLS_GOAL_SLOW_IN = 12;               // ...then 50 for the last this-many inches of the drive, so it hits the goal like before
+const int SKILLS_GOAL1_FAST_SPEED = 60;              // goal 1 backs in slower than SKILLS_GOAL_FAST_SPEED.  Was 90, then 70
+const int SKILLS_GOAL1_PIN3_AFTER_SCORE_MS = 200;    // goal 1's LEVEL_2 ground pin: after it scores, before backing off.  Was 0
+const double SKILLS_GOAL2_BACK_IN = 24;              // goal 2's back pins: inches it backs into the goal before scoring.  Was 22
+const double SKILLS_GOAL2_PIN2_ARM_UP = 4;           // goal 2's front LEVEL_1 pin: arm at FRONT_LEVEL_ANGLE + this.  Was 0
+const double SKILLS_GOAL2_PIN2_PICKUP_UP = 60;       // ...lift this much over MATCHLOADING_HEIGHT picking it up.  Was 0, then 30
+const double SKILLS_GOAL2_PIN2_SCORE_UP = 50;        // ...and this much over LEVEL_1_HEIGHT scoring it.  Was 0
+const int SKILLS_GOAL2_PIN2_BACKOUT_SPEED = 60;      // ...backs out of the loader with it at this instead of SKILLS_BACKOUT_SPEED
+const int SKILLS_GOAL2_PIN2_AFTER_BACKOUT_MS = 200;  // ...and waits this long after backing out, before turning to goal 2.  Was 0
+const int SKILLS_LOADER_FAST_SPEED = 70;             // into the matchloader...  Old: 40 the whole way
+const double SKILLS_LOADER_FAST_IN = 5;              // ...for this many inches, then 40 for the rest
+const double SKILLS_LOADER_CONTACT_Y = -58.6;        // odom y once the claw has a pin, pressed against the matchloader.  Median
+                                                     // of the first cycle in runs 70-121 (-57.3 to -59.4) - odom y was reset just
+                                                     // before it.  If the back-out ends short of / past its spot every cycle, move this
+const int SKILLS_STOPPED_RPM = 5;                    // backing into a goal: both drive sides under this...
+const int SKILLS_STOPPED_MS = 60;                    // ...for this long counts as stopped against it.  Old: EZ's exit conditions
+const int SKILLS_SCORE_DROP_SPEED = 90;              // lift.scoreDropSpeed during skills (sawpKinda uses 90 too).  Old: 50
+const int SKILLS_FRONT_FAST_SPEED = 70;              // driving at the front of goal 2...  Old: 40 the whole way
+const double SKILLS_FRONT_SLOW_IN = 8;               // ...then 40 once it's this close to where it sets the pin
+const int SKILLS_SETTLE_BEFORE_SCORE_MS = 100;       // at a goal, before lift.score().  skills_back_into_goal already waited
+                                                     // SKILLS_STOPPED_MS for it to stop.  Was 500, then 200
+const int SKILLS_RELEASE_MS = 120;                   // lift.scoreReleaseTime during skills: claw opens -> score is done.  Old: 200
+const int SKILLS_AFTER_SCORE_MS = 50;                // after scoring, before driving off.  Was 250, then 100.  With SKILLS_RELEASE_MS
+                                                     // the claw has been open 170 ms when it drives off (was 300) - if it drags a
+                                                     // pin off the goal, put this one back first
 
 // Blocks until cond() is true or timeout_ms passes.  false if it timed out
 static bool wait_for(const std::function<bool()>& cond, int timeout_ms) {
@@ -704,15 +711,17 @@ static double dist_from(double x, double y) { return std::hypot(chassis.odom_x_g
 
 // Drives into the matchloader at 40 and takes the pin as soon as the claw has it, then backs out to `out`:
 // the first SKILLS_PULL_OUT_IN at 40 (pulling the pin out of the loader, like before), the rest at
-// SKILLS_BACKOUT_SPEED.  once_clear() runs as it speeds up - start the lift there so it's up by the end of the turn.
-// Distances are measured from where the robot is, not odom y, because odom y drifts up to ~6 in by the
-// matchloader over a run (no sensor faces that wall).
-static void skills_grab_matchload(double loader_x, ez::pose out, const std::function<void()>& once_clear) {
+// backout_speed.  once_clear() runs as it speeds up - start the lift there so it's up by the end of the turn.
+// No sensor faces the loader wall and nothing measures forward travel but the drive encoders, so odom y drifted
+// ~1 in per cycle and the back-out (a point in odom) landed further up-field each time.  With a pin in the claw the
+// robot is pressed against the loader, so odom y is set to SKILLS_LOADER_CONTACT_Y there before backing out.
+static void skills_grab_matchload(double loader_x, ez::pose out, const std::function<void()>& once_clear,
+                                  int backout_speed = SKILLS_BACKOUT_SPEED) {
   claw_autoclose(7000);
   // SKILLS_LOADER_FAST_SPEED for the first SKILLS_LOADER_FAST_IN, then the old 40 for the rest, so it meets the loader like before
   uint32_t entry_ms = pros::millis();
   ez::pose entry = chassis.odom_pose_get();
-  chassis.pid_odom_ptp_set({{loader_x, -62}, fwd, SKILLS_LOADER_FAST_SPEED}, false);
+  chassis.pid_odom_ptp_set({{loader_x, -63}, fwd, SKILLS_LOADER_FAST_SPEED}, false);
   wait_for([&] { return dist_from(entry.x, entry.y) >= SKILLS_LOADER_FAST_IN; }, 400);
   chassis.pid_speed_max_set(40);
   int until_reset = 400 - static_cast<int>(pros::millis() - entry_ms);  // distance reset 400 ms in, like before
@@ -720,6 +729,11 @@ static void skills_grab_matchload(double loader_x, ez::pose out, const std::func
   chassis.odom_x_set(distReset.left(chassis.odom_x_get()));
   if (wait_for(claw_closed, SKILLS_GRAB_TIMEOUT_MS)) {
     pros::delay(SKILLS_GRIP_MS);
+    // Only here: on a timeout the robot may not be touching the loader
+    double drifted_y = chassis.odom_y_get();
+    telemetry.log("DIST", "loader contact: y %.2f -> %.2f (%+.2f)", drifted_y, SKILLS_LOADER_CONTACT_Y,
+                  SKILLS_LOADER_CONTACT_Y - drifted_y);
+    chassis.odom_y_set(SKILLS_LOADER_CONTACT_Y);
   } else {
     telemetry.alert("no matchload after %d ms - pulling out", 400 + SKILLS_GRAB_TIMEOUT_MS);
     chassis.pid_wait();
@@ -728,7 +742,7 @@ static void skills_grab_matchload(double loader_x, ez::pose out, const std::func
   ez::pose start = chassis.odom_pose_get();
   chassis.pid_odom_ptp_set({{out.x, out.y}, rev, 40}, false);
   wait_for([&] { return dist_from(start.x, start.y) >= SKILLS_PULL_OUT_IN; }, 1000);
-  chassis.pid_speed_max_set(SKILLS_BACKOUT_SPEED);
+  chassis.pid_speed_max_set(backout_speed);
   once_clear();
   chassis.pid_wait();
 }
@@ -810,20 +824,25 @@ void matchload_skillz(bool back, int goal, int level) {
     lift.LEVEL_1_HEIGHT += SKILLS_GOAL2_PIN2_SCORE_UP;
   }
 
-  // Pick fwd or rev to {60, -48} based on which way the robot is currently facing so this can be repeated
+  // Pick fwd or rev to {61, -48} based on which way the robot is currently facing so this can be repeated
+  double cur_x = chassis.odom_x_get();
+  double cur_y = chassis.odom_y_get();
   double theta_rad = util::to_rad(chassis.odom_theta_get());
-  double dx = 60.0 - chassis.odom_x_get();
-  double dy = -48.0 - chassis.odom_y_get();
+  double dx = 60.0 - cur_x;
+  double dy = -48.0 - cur_y;
   ez::drive_directions approach_dir = (dx * sin(theta_rad) + dy * cos(theta_rad)) >= 0 ? fwd : rev;
 
-  chassis.pid_odom_ptp_set({{61, -48}, approach_dir, 110}, false);
-  lift.setHeight(-10);
+  // Coming out of goal 2 (front or back), pull out half the distance and go the rest of the way straight into the loader
+  double exit_x = (goal == 2) ? (cur_x + 61.0) / 2.0 : 61.0;
+  double exit_y = (goal == 2) ? (cur_y + -48.0) / 2.0 : -48.0;
+  chassis.pid_odom_ptp_set({{exit_x, exit_y}, approach_dir, 110}, false);
+  lift.set(Lift::MATCHLOADING);  // start lowering + swinging arm from BACK_ANGLE during the drive so it's ready in time
   claw.set(true);
   chassis.pid_wait_quick_chain();  // straight into the turn - it settles fully, so the distance reset after it is the same
 
-  lift.set(Lift::MATCHLOADING);
   chassis.pid_turn_set(180, 127);
   chassis.pid_wait();
+  lift.waitUntilCompletion(800, true);  // ensure arm finished swinging to MATCHLOADING before entering loader
   chassis.odom_x_set(distReset.left(chassis.odom_x_get()));
   std::cout << chassis.odom_x_get() << ", " << chassis.odom_y_get() << ", " << chassis.odom_theta_get() << std::endl;
 
@@ -872,13 +891,14 @@ void matchload_skillz(bool back, int goal, int level) {
 
   // Grab, pull out to (57, -42), and start the lift for this level on the way - it used to start at the turn below,
   // and LEVEL_4 / LEVEL_5 then made the robot sit 0.3-0.85 s after the turn waiting for it
-  skills_grab_matchload(61, {57, -42}, [&] { set_target_level(back); });
+  skills_grab_matchload(61, {57, -46}, [&] { set_target_level(back); }, goal2_pin2 ? SKILLS_GOAL2_PIN2_BACKOUT_SPEED : SKILLS_BACKOUT_SPEED);
+  if (goal2_pin2) pros::delay(SKILLS_GOAL2_PIN2_AFTER_BACKOUT_MS);
 
   // The back goals: lift.waitUntilCompletion() sits between starting the turn and pid_wait_quick_chain(), so the lift
   // finishes during the turn.  The chain goes straight into the drive, which holds the heading the turn ends on
   if (goal == 1) {
     // 1st goal - BACK (front defaults here)
-    chassis.pid_turn_set({32, -44.25}, rev, 127);  // was -43, then -41.5, then -40.5
+    chassis.pid_turn_set({32, -44}, rev, 127);  // was -43, then -41.5, then -40.5
     if (level != 0) lift.waitUntilCompletion(4000);
     // pid_wait, not quick_chain: the drive holds the heading the turn ends on, so let the turn settle exactly
     chassis.pid_wait();
@@ -888,21 +908,21 @@ void matchload_skillz(bool back, int goal, int level) {
     pros::delay(SKILLS_AFTER_SCORE_MS);
   } else if (back) {
     // 2nd goal - BACK
-    chassis.pid_turn_set({49.5, -30}, rev, 127);
+    chassis.pid_turn_set({50.5, -30}, rev, 127);
     if (level != 0) lift.waitUntilCompletion(4000);
     chassis.pid_wait_quick_chain();
-    skills_back_into_goal(-22);
+    skills_back_into_goal(-SKILLS_GOAL2_BACK_IN);
     release_pin();
     lift.setHeight(-10);
     pros::delay(SKILLS_AFTER_SCORE_MS);
   } else {
     // 2nd goal - FRONT
-    chassis.pid_turn_set({50.5, -31}, fwd, 90);
+    chassis.pid_turn_set({51.5, -31}, fwd, 90);
     chassis.pid_wait();
     if (level != 0) lift.waitUntilCompletion(4000);
     // After the lift's there, so the arm doesn't leave FRONT_SCORING_ANGLE early.  score() keeps this angle
     if (level == 1) lift.setPivot(lift.FRONT_LEVEL_ANGLE + SKILLS_GOAL2_PIN2_ARM_UP);
-    skills_front_place(50.5, -31);
+    skills_front_place(51.5, -31);
     release_pin();
   }
 
@@ -912,10 +932,12 @@ void matchload_skillz(bool back, int goal, int level) {
   }
 }
 
-void skillz() {
+// The start of skills, from the starting spot: places the preload on goal 1, picks up the ground pin at (24, -31.5)
+// and scores it on goal 1 at LEVEL_1, then picks up the pin at (48.1, -48) and scores it on goal 1 at LEVEL_2.
+// Sets the skills lift and turn settings first.  skillz() starts with it and goes on to the matchloads, and
+// skills_first_three_pins_driver() runs it alone for driver (UP + X)
+static void skills_first_three_pins() {
   lift.matchloadPushTolerance = 1;
-  const int normal_drop_speed = lift.scoreDropSpeed;  // put back at the end, for driver
-  const int normal_release_ms = lift.scoreReleaseTime;
   lift.scoreDropSpeed = SKILLS_SCORE_DROP_SPEED;
   lift.scoreReleaseTime = SKILLS_RELEASE_MS;
   lift.pivotSpeed = 127;
@@ -942,7 +964,7 @@ void skillz() {
   lift.pivotSpeed = 60;
   // lift.set(Lift::FLOORPIN);
   lift.setHeight(290);
-  lift.setPivot(268);
+  lift.setPivot(272);
   // chassis.pid_odom_ptp_set({{14.9, -48.5}, fwd, 90}, false);
   // chassis.pid_wait_quick();
   telemetry.step("drive to first goal");
@@ -993,10 +1015,10 @@ void skillz() {
   claw.set(true);
 
   telemetry.step("get pin (47.8, -46)");
-  chassis.pid_turn_set({48.5, -47.5}, fwd, 127);
+  chassis.pid_turn_set({48.1, -48.0}, fwd, 127);
   chassis.pid_wait_quick_chain();  // same as the turn to the first pin
   claw_autoclose(7000, Lift::LEVEL_2);
-  chassis.pid_odom_ptp_set({{48.5, -47.5}, fwd, 70}, false, 14, 30);
+  chassis.pid_odom_ptp_set({{48.1, -48.0}, fwd, 70}, false, 14, 30);
   chassis.pid_wait();
   bool had_pin2 = claw_closed();  // autoclose usually closed it during the drive - then there's nothing to wait for
   claw.set(false);
@@ -1013,7 +1035,41 @@ void skillz() {
   lift.waitUntilCompletion(1000);
   lift.score();
   // claw.set(true);
-  lift.waitUntilCompletion(1000);
+  lift.waitUntilCompletion(1200);
+  pros::delay(SKILLS_GOAL1_PIN3_AFTER_SCORE_MS);
+}
+
+void skills_first_three_pins_driver() {
+  const double normal_push_tolerance = lift.matchloadPushTolerance;  // all put back at the end, for driver
+  const int normal_drop_speed = lift.scoreDropSpeed;
+  const int normal_release_ms = lift.scoreReleaseTime;
+  const pros::motor_brake_mode_e_t normal_brake = chassis.drive_brake_get();
+
+  // What autonomous() does before an auton, minus telemetry.autonStart(): on a comp switch telemetry calls an
+  // auton during driver cut off right away, so this logs as part of driver instead
+  lift.pivotManual = false;
+  if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN)
+    lift.set(Lift::ZERO);
+  chassis.pid_targets_reset();
+  chassis.drive_imu_reset();
+  chassis.drive_sensor_reset();
+  chassis.drive_brake_set(pros::E_MOTOR_BRAKE_HOLD);
+  telemetry.event("UP + X: skills first three pins");
+
+  skills_first_three_pins();
+  // An autoclose that never saw its pin is still waiting - cancel it, or it could shut the claw on the driver later
+  ++claw_close_id;
+
+  lift.matchloadPushTolerance = normal_push_tolerance;
+  lift.scoreDropSpeed = normal_drop_speed;
+  lift.scoreReleaseTime = normal_release_ms;
+  chassis.drive_brake_set(normal_brake);
+}
+
+void skillz() {
+  const int normal_drop_speed = lift.scoreDropSpeed;  // put back at the end, for driver
+  const int normal_release_ms = lift.scoreReleaseTime;
+  skills_first_three_pins();
 
   // MATCHLOAD START
   chassis.odom_y_set(-distReset.left(-chassis.odom_y_get()));
@@ -1043,9 +1099,9 @@ void skillz() {
     lift.setPivot(268);  // was 270 - lower is tilted further up
   });
 
-  chassis.pid_turn_set({50.5, -31}, fwd, 127);
+  chassis.pid_turn_set({51.5, -31}, fwd, 127);
   chassis.pid_wait();
-  skills_front_place(50.5, -31);
+  skills_front_place(51.5, -31);
   lift.setHeight(500);
   pros::delay(250);
   claw.set(true);
@@ -1055,23 +1111,24 @@ void skillz() {
   matchload_skillz(true, 2, 2);
   matchload_skillz(true, 2, 3);
 
-  // Park.  Doesn't need to be accurate - everything at 127 and chained, nothing waits to settle.
-  // Was 110 with a separate turn before the PTP and full waits on the last turn and drives
+  // Park.  Stay wide enough in x ({64.5, 0}) to clear goal 2 on the way up while avoiding jamming at x=67,
+  // then press into the spinner and hold on it before backing up to park.
   telemetry.step("park");
   chassis.pid_drive_set(13, 127, false);
   chassis.pid_wait_quick_chain();
-  chassis.pid_odom_ptp_set({{67, 0}, rev, 127}, false);  // turns on the way - no turn before it
+  chassis.pid_odom_ptp_set({{68, 0}, rev, 127}, false);  // high x to swing wide past goal 2 on the way to the roller
   chassis.pid_wait_quick_chain();
-  // The toggle runs its 650 ms in the background while the robot turns and drives - it doesn't have to be stopped
+  // Start the spinner right as we turn in and keep it running through the dwell
   pros::Task([] {
     toggleMotor.move(127);
-    pros::delay(1500);
+    pros::delay(2200);
     toggleMotor.move(0);
   });
   chassis.pid_turn_set(90, 127);
   chassis.pid_wait_quick_chain();
-  chassis.pid_drive_set(5, 127, false);
+  chassis.pid_drive_set(6, 127, false);  // press firmly into the spinner wall
   chassis.pid_wait_quick();
+  pros::delay(500);  // stay on the spinner longer before backing off to park
   chassis.pid_drive_set(-52, 127, false);
   chassis.pid_wait_quick();
   lift.scoreDropSpeed = normal_drop_speed;
@@ -1203,11 +1260,13 @@ void sawpKinda() {
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait_quick_chain();
 
+  telemetry.step("get pin (1, -33)");
   chassis.pid_turn_set({0, -28}, fwd, 127);
   chassis.pid_wait_quick_chain();
   claw_autoclose(7000, Lift::LEVEL_1);
   chassis.pid_odom_ptp_set({{1, -33}, fwd, 60}, false, 10, 40);
   chassis.pid_wait();
+  telemetry.step("score LEVEL_1 (24, -48)");
   chassis.pid_turn_set({24, -48}, fwd, 127);
   chassis.pid_wait();
   chassis.pid_drive_set(30, 70, false);
@@ -1218,7 +1277,7 @@ void sawpKinda() {
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
 
-  telemetry.step("get pin (23, -34)");
+  telemetry.step("get pin (24.5, -27)");
   chassis.pid_turn_set({24.5, -27}, fwd, 127);  // 18.5
   chassis.pid_wait_quick_chain();
   claw_autoclose(7000, Lift::LEVEL_2);
@@ -1226,7 +1285,7 @@ void sawpKinda() {
   chassis.pid_wait();
   // pros::delay(750);
   lift.set(Lift::LEVEL_2);
-  telemetry.step("score LEVEL_1 (27.2, -48)");
+  telemetry.step("score LEVEL_2 (30, -48.2)");
   chassis.pid_turn_set({30, -48.2}, fwd, 127);
   chassis.pid_wait();
 
@@ -1241,7 +1300,7 @@ void sawpKinda() {
   lift.set(Lift::MATCHLOADING);
   claw.set(true);
 
-  telemetry.step("get pin (47.8, -46)");
+  telemetry.step("get pin (48.5, -49.8)");
   chassis.pid_turn_set({48.5, -49.8}, fwd, 127);
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_3);
@@ -1250,7 +1309,7 @@ void sawpKinda() {
   claw.set(false);
   lift.set(Lift::LEVEL_3);
 
-  telemetry.step("score LEVEL_2 (31, -49)");
+  telemetry.step("score LEVEL_3 (31, -53)");
   chassis.pid_turn_set({31, -53}, fwd, 100);
   chassis.pid_wait();
   // chassis.pid_odom_ptp_set({{31, -49}, fwd, 70}, false);
@@ -1316,6 +1375,7 @@ void wall_auto() {
   lift.pivotSpeed = 127;
 
   // first wall pin
+  telemetry.step("get first wall pin (22.1, -63)");
   chassis.pid_odom_ptp_set({{2, -51}, rev, 100}, false);
   lift.setHeight(0);
   lift.setPivot(276);
@@ -1332,12 +1392,13 @@ void wall_auto() {
   claw.set(false);
 
   // pros::delay(300);
-  chassis.pid_odom_ptp_set({{10, -63.5}, rev, 60}, false);
+  telemetry.step("score first wall pin (24, -49)");
+  chassis.pid_odom_ptp_set({{10, -63.5}, rev, 80}, false);
   lift.set(Lift::LEVEL_1);
   chassis.pid_wait_quick_chain();
   chassis.pid_turn_set({29, -49.6}, fwd, 127);
   chassis.pid_wait_quick_chain(8);
-  chassis.pid_drive_set(12, 60, false,true,50);
+  chassis.pid_drive_set(12, 60, false, true, 50);
   chassis.pid_wait();
   // lift.score();
   lift.setHeight(1000);
@@ -1348,10 +1409,9 @@ void wall_auto() {
   chassis.pid_wait_quick_chain(3);
 
   // second pin
-  chassis.pid_odom_ptp_set({{-2.7, -52}, rev, 80}, false);
-  // lift.setHeight(0);
-  // lift.setPivot(276);
-  lift.set(Lift::FLOORPIN);
+  telemetry.step("get second wall pin (-15, -63)");
+  chassis.pid_odom_ptp_set({{-1.4, -51}, rev, 80}, false);
+  lift.set(Lift::MATCHLOADING);
   chassis.pid_wait_quick_chain();
   chassis.pid_turn_set(-130, 127);
   chassis.pid_wait_quick_chain();
@@ -1362,12 +1422,11 @@ void wall_auto() {
   chassis.pid_swing_set(ez::RIGHT_SWING, 183, 100, 0);
   chassis.pid_wait();
   claw.set(false);
-  chassis.pid_turn_set(-90, 127);
-  chassis.pid_wait_quick_chain(7);
-  chassis.pid_odom_ptp_set({{-15, -68}, rev, 60}, false);
-  lift.setHeight(2300);
+  telemetry.step("score second wall pin (-24, -48)");
+  chassis.pid_odom_ptp_set({{-16, -61.5}, rev, 80}, false);
+  lift.set(Lift::LEVEL_1);
   chassis.pid_wait_quick_chain();
-  
+
   lift.setPivot(260);
   chassis.pid_turn_set({-32, -51}, fwd, 127);
   chassis.pid_wait_quick_chain(8);

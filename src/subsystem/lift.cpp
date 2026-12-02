@@ -8,20 +8,112 @@
 #include "pros/rtos.hpp"
 #include "subsystem/telemetry.hpp"
 
+BackedSensor::BackedSensor(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump)
+    : sensor(sensor), name(name), keepTolerance(keepTolerance), maxJump(maxJump) {}
+
+void BackedSensor::zero(double motorDeg) {
+  offset = 0;
+  lastReading = 0;
+  lastMotor = motorDeg;
+  value = 0;
+  isKnown = true;
+  out = false;  // a sensor that's still out reads PROS_ERR on the next update() and goes out again from 0
+  anchorValue = 0;
+  anchorMotor = motorDeg;
+}
+
+void BackedSensor::update(double motorDeg) {
+  bool motorOk = std::isfinite(motorDeg);  // PROS_ERR_F is infinity
+  int32_t raw = sensor.get_position();
+  bool readingOk = raw != PROS_ERR;
+  double reading = raw / 100.0;  // centidegrees -> degrees
+
+  if (!out) {
+    if (readingOk && std::abs(reading - lastReading) <= maxJump) {
+      lastReading = reading;
+      lastMotor = motorDeg;
+      value = reading + offset;
+      // A motor that read PROS_ERR may have lost its count too, so the ratio starts again from a new anchor
+      if (!motorOk) {
+        anchorMotor = PROS_ERR_F;
+      } else if (!std::isfinite(anchorMotor)) {
+        anchorMotor = motorDeg;
+        anchorValue = value;
+      } else if (std::abs(motorDeg - anchorMotor) >= learnMotorDeg) {
+        ratio = (value - anchorValue) / (motorDeg - anchorMotor);
+      }
+      return;
+    }
+    out = true;
+    lostValue = value;
+    lostMotor = lastMotor;  // from the last good frame - PROS_ERR_F if the motor was out then too
+    outMs = 0;
+    steadyFrames = 0;
+    if (!std::isfinite(ratio))
+      telemetry.alert("%s %s at %.0f - stopped, it hasn't moved enough to learn its motor", name,
+                      readingOk ? "jumped" : "dropped out", lostValue);
+    else
+      telemetry.alert("%s %s at %.0f - going off its motor", name, readingOk ? "jumped" : "dropped out",
+                      lostValue);
+  }
+
+  // Out - the motor stands in.  A motor that drops out too may come back with a different count, so once it reads
+  // PROS_ERR it can't stand in again until the sensor's back, and the ratio starts again from a new anchor
+  outMs += 10;
+  if (!motorOk) {
+    lostMotor = PROS_ERR_F;
+    anchorMotor = PROS_ERR_F;
+  }
+  bool estimating = std::isfinite(lostMotor) && std::isfinite(ratio);
+  if (estimating) value = lostValue + ratio * (motorDeg - lostMotor);
+  isKnown = estimating;
+
+  if (!readingOk) {
+    steadyFrames = 0;
+    return;
+  }
+  steadyFrames = steadyFrames > 0 && std::abs(reading - lastReading) <= maxJump ? steadyFrames + 1 : 1;
+  lastReading = reading;
+  if (steadyFrames < restoreFrames) return;
+
+  // Back.  Within keepTolerance of the motor's value, it kept its count and the old offset still fits.  Otherwise it
+  // goes on the motor's value.  With no motor value, all it can do is assume it kept its count
+  bool keptCount = !estimating || std::abs(reading + offset - value) <= keepTolerance;
+  if (!keptCount) offset = value - reading;
+  value = reading + offset;
+  lastMotor = motorDeg;
+  isKnown = true;
+  out = false;
+  const char* how = !estimating ? "kept its old zero (nothing to check it against), at"
+                    : keptCount ? "kept its count, at"
+                                : "restored to";
+  telemetry.event("%s back after %d ms - %s %.0f", name, outMs, how, value.load());
+}
+
 Lift::Lift(pros::MotorGroup& liftMotors, pros::Rotation& liftRotation, pros::Motor& pivotMotor,
            pros::Rotation& pivotRotation, ez::Piston& claw)
-    : liftMotors(liftMotors), liftRotation(liftRotation), pivotMotor(pivotMotor), pivotRotation(pivotRotation), claw(claw) {}
+    : liftMotors(liftMotors),
+      liftRotation(liftRotation),
+      pivotMotor(pivotMotor),
+      pivotRotation(pivotRotation),
+      claw(claw),
+      liftSensor(liftRotation, "lift rot", 15, 200),  // the lift moves well under 200 degrees in 10 ms
+      armSensor(pivotRotation, "arm rot", 3, 60) {}
 
 void Lift::liftControl() {
   liftMotors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);  // _all - plain set_brake_mode() only sets the first motor
   pivotMotor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
   liftRotation.reset_position();   // the lift starts sitting at ZERO_HEIGHT
   pivotRotation.reset_position();  // the arm's angles are measured from where it starts
+  liftSensor.zero(liftMotors.get_position());
+  armSensor.zero(pivotMotor.get_position());
   int count = 0;
   while (true) {
     pros::delay(10);
-    double position = liftRotation.get_position() / 100.0;        // centidegrees -> degrees
-    double pivotPosition = pivotRotation.get_position() / 100.0;  // centidegrees -> degrees
+    liftSensor.update(liftMotors.get_position());
+    armSensor.update(pivotMotor.get_position());
+    double position = liftSensor.get();
+    double pivotPosition = armSensor.get();
     if (count % 10 == 0) {
       std::cout << "Lift position: " << position << "  Level: " << state << "  Pivot position: " << pivotPosition << std::endl;
     }
@@ -41,7 +133,7 @@ void Lift::liftControl() {
         target = ZERO_HEIGHT;
         break;
       case MATCHLOADING:
-        target = MATCHLOADING_HEIGHT;
+        target = MATCHLOADING_HEIGHT + matchloadAbove;
         // Auto: the arm holds its last angle until the lift is below MATCHLOADING_PIVOT_HEIGHT, then swings.
         // Driver (A - matchloadDriver()): it swings right away, while the lift goes down
         if (driverSwing || position < MATCHLOADING_PIVOT_HEIGHT) {
@@ -156,6 +248,10 @@ void Lift::liftControl() {
       pivotManual = true;
     }
 
+    // Sensor out with nothing to stand in for it - every number above is a guess, so stop and let the brake hold
+    if (!armSensor.known()) pivotPower = 0;
+    if (!liftSensor.known()) power = 0;  // HOMING goes off current, not height - it sets its own power below
+
     pivotMotor.move(pivotPower);
 
     if (state == SCORE) {
@@ -217,6 +313,7 @@ void Lift::liftControl() {
         liftMotors.move(0);
         liftMotors.tare_position_all();
         liftRotation.reset_position();
+        liftSensor.zero(liftMotors.get_position());
         set(ZERO);
         continue;
       }
@@ -248,11 +345,13 @@ void Lift::set(LiftState state) {
   matchloadHolding = false;   // pressing A again pushes the arm in again, even if it's already there
   matchloadPushLeft = matchloadPushTime;
   driverSwing = false;        // only matchloadDriver() turns it on, so auton's MATCHLOADING keeps waiting for the lift
+  matchloadAbove = 0;         // same - auton's MATCHLOADING is always at MATCHLOADING_HEIGHT
   this->state = state;
 }
 
-void Lift::matchloadDriver() {
+void Lift::matchloadDriver(double above) {
   set(MATCHLOADING);
+  matchloadAbove = above;
   driverSwing = true;
 }
 
@@ -275,8 +374,8 @@ bool Lift::waitUntilCompletion(int timeout, bool waitForArm) {
   // has run at least once since the last set(), so the check below never uses the old state's angle.
   pros::delay(20);
   for (int waited = 20;; waited += 10) {
-    double position = liftRotation.get_position() / 100.0;
-    double arm = pivotRotation.get_position() / 100.0;
+    double position = height();
+    double arm = armAngle();
     // These end on their own - wait for them to finish.  scoringAngleHold means the arm hasn't gone to the level's
     // angle yet - only matters when waiting for the arm.  Read before pivotTarget, so once it's false pivotTarget
     // is already the level's angle.
@@ -324,9 +423,10 @@ double Lift::levelHeight(LiftState level, bool back) {
 }
 
 double Lift::targetHeight() {
+  if (state == MATCHLOADING) return MATCHLOADING_HEIGHT + matchloadAbove;
   if (state <= LEVEL_5) return levelHeight(state, isBackMode);
   if (state == CUSTOM_HEIGHT) return customHeight;
-  return liftRotation.get_position() / 100.0;  // raw, score and homing - use where it is now
+  return height();  // raw, score and homing - use where it is now
 }
 
 double Lift::armTarget() {
@@ -410,7 +510,7 @@ void Lift::startScore(bool toZero) {
     claw.set(true);
     return;
   }
-  scoreStart = liftRotation.get_position() / 100.0;  // centidegrees -> degrees
+  scoreStart = height();
   scorePhase = DROPPING;
   scoreTime = 0;
   scoreToZero = toZero;

@@ -47,12 +47,54 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import strat_analyzer
+
 PAGE_DIR = HERE / "runviewer"
 PAGE_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/charts.js": "charts.js",
               "/style.css": "style.css"}
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8"}
 RUN_NAME = re.compile(r"^run_\d{4}(_[\w-]+)?\.csv$")
+RUN_NUM_RE = re.compile(r"^run_(\d+)")
+# VEX V5 Brain has no real-time clock, so VEXos stamps every SD card file as 2010-01-01 00:00:00.
+# Anything before 2015-01-01 UTC is treated as that placeholder rather than a real timestamp.
+BOGUS_MTIME = 1420070400  # 2015-01-01 00:00:00 UTC
+
+
+def run_number(name):
+    m = RUN_NUM_RE.match(name)
+    return int(m.group(1)) if m else 0
+
+
+def parse_build_time(build):
+    """Parse a BUILD event's local timestamp ('Nov 30 2026 19:13:14') into local Unix epoch seconds."""
+    if not build or not build.get("at"):
+        return None
+    try:
+        at = " ".join(build["at"].split())
+        return time.mktime(time.strptime(at, "%b %d %Y %H:%M:%S"))
+    except ValueError:
+        return None
+
+
+def read_build_time_from_file(path):
+    """Scan the top of a CSV for its BUILD event and return local epoch seconds, or None."""
+    try:
+        with open(path, newline="", encoding="utf-8", errors="replace") as f:
+            reader = csv.reader(f)
+            next(reader, None)
+            for idx, r in enumerate(reader):
+                if idx > 20:
+                    break
+                if len(r) > 3 and r[0] == "BUILD":
+                    m = BUILD_RE.match(r[3])
+                    if m:
+                        return parse_build_time({"at": m.group(1)})
+    except (OSError, csv.Error):
+        pass
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -103,11 +145,17 @@ class Syncer:
                 if key in self.done:
                     continue
                 dest = self.logs / src.name
+                has_real_mtime = st.st_mtime >= BOGUS_MTIME
                 if dest.exists() and not filecmp.cmp(src, dest, shallow=True):
-                    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(st.st_mtime))
+                    stamp_ts = st.st_mtime if has_real_mtime else (read_build_time_from_file(src) or time.time())
+                    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(stamp_ts))
                     dest = self.logs / f"{src.stem}_{stamp}.csv"
                 if not dest.exists():
-                    shutil.copy2(src, dest)
+                    if has_real_mtime:
+                        shutil.copy2(src, dest)
+                    else:
+                        # Don't copy the V5 Brain's bogus 2010-01-01 mtime; stamp with the actual laptop time
+                        shutil.copy(src, dest)
                     copied.append(dest.name)
                 self.done.add(key)
             except OSError as e:  # card pulled out mid-copy - try again next time
@@ -360,6 +408,22 @@ class Library:
         self.notes_path = logs / "notes.json"
         self.last_copied = []
         self.last_copied_at = 0
+        self.strats = strat_analyzer.StratCatalog()
+        self.strat_cache = {}  # (path, size, mtime, autons_mtime) -> analysis dict
+
+    def analyze_strat(self, path):
+        try:
+            st = path.stat()
+            ast = self.strats.path.stat().st_mtime if self.strats.path.exists() else 0
+        except OSError:
+            return {}
+        key = (str(path), st.st_size, st.st_mtime, ast)
+        hit = self.strat_cache.get(key)
+        if hit is not None:
+            return hit
+        res = strat_analyzer.analyze_csv(path, self.strats)
+        self.strat_cache[key] = res
+        return res
 
     def notes(self):
         try:
@@ -417,10 +481,14 @@ class Library:
                         print(f"  couldn't read {name}: {e}")
                         continue
                     self.cache[str(path)] = cached
-                runs.append({"name": name, "size": st.st_size, "mtime": st.st_mtime,
+                summary = cached[2]
+                mtime = st.st_mtime
+                if mtime < BOGUS_MTIME:
+                    mtime = parse_build_time(summary.get("build")) or 0
+                runs.append({"name": name, "size": st.st_size, "mtime": mtime,
                              "where": "card" if path.parent != self.logs else "laptop",
-                             "note": notes.get(name, ""), **cached[2]})
-            runs.sort(key=lambda r: (r["mtime"], r["name"]), reverse=True)
+                             "note": notes.get(name, ""), **summary})
+            runs.sort(key=lambda r: (r["mtime"], run_number(r["name"]), r["name"]), reverse=True)
             recent = self.last_copied if time.time() - self.last_copied_at < 60 else []
             body = {"cards": [str(c) for c in cards], "logs": str(self.logs), "copy": self.copy,
                     "copied": recent, "runs": runs}
@@ -646,6 +714,21 @@ def make_handler(lib, ai):
                     self.send(HTTPStatus.OK, path.read_bytes(), "text/csv; charset=utf-8")
                 except OSError as e:
                     self.send(HTTPStatus.INTERNAL_SERVER_ERROR, json.dumps({"error": str(e)}))
+                return
+            if url.path == "/api/strat":
+                name = parse_qs(url.query).get("name", [""])[0]
+                _, files = lib.scan()
+                path = files.get(name) if RUN_NAME.match(name) else None
+                if path is None:
+                    self.send(HTTPStatus.NOT_FOUND, json.dumps({"error": f"no run called {name}"}))
+                    return
+                try:
+                    self.send(HTTPStatus.OK, json.dumps(lib.analyze_strat(path)))
+                except (OSError, csv.Error) as e:
+                    self.send(HTTPStatus.INTERNAL_SERVER_ERROR, json.dumps({"error": str(e)}))
+                return
+            if url.path == "/api/strats":
+                self.send(HTTPStatus.OK, json.dumps(lib.strats.get()))
                 return
             self.send(HTTPStatus.NOT_FOUND, json.dumps({"error": "not found"}))
 

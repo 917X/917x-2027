@@ -25,6 +25,7 @@ void measure_offsets();
 void test_autoclose();
 void matchload_skillz(bool back = true, int goal = 1, int level = 3);
 void skillz();
+void skills_first_three_pins_driver();  // driver's UP + X: skillz() from the start through scoring the third pin, before the matchloads
 void sawpKinda();
 void wall_to_ground_auto();
 // Set by wall_to_ground_auto() only.  disabled() in main.cpp opens the claw 400 ms after the robot is disabled when
