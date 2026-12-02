@@ -1572,8 +1572,11 @@ void wall_to_ground_auto() {
   // Chain constant 8, not the default 3.  It still exits at 130, it just doesn't crawl the last 10 deg (0.24 s in
   // run 173).  The PTP after it aims itself at the point either way
   chassis.pid_wait_quick_chain(8);
-  chassis.pid_odom_ptp_set({{22., -63}, fwd, 50}, false, 15, 30);
-  chassis.pid_wait();
+  chassis.pid_odom_ptp_set({{22., -63}, fwd, 50}, false, 10, 30);
+  // Was pid_wait().  Same exit when the robot gets within 1.5 in of the point.  When the wall stops it 1.6-2 in short
+  // it no longer sits there waiting (0.32 s in run 242).  Replayed on runs 165-242: the 16 clean runs end at the same
+  // moment as before, the 8 stalled ones 0.18-0.28 s sooner and within 0.2 in of where pid_wait() left the robot
+  wait_for_ptp_stall({22., -63});
   chassis.pid_drive_set(-2, 50);
   chassis.pid_wait_quick_chain();
   chassis.pid_swing_exit_condition_set(90_ms, 2_deg, 90_ms, 7_deg, 90_ms, 90_ms);
@@ -1589,7 +1592,7 @@ void wall_to_ground_auto() {
   chassis.pid_turn_set({21,-48},fwd,50,ccw,true);
   lift.set(Lift::LEVEL_1);
   chassis.pid_wait_quick_chain(8);
-  chassis.pid_drive_set(8, 60, false);
+  chassis.pid_drive_set(7.9, 60, false);
   lift.setPivot(260);
   wait_for_goal_contact();  // was pid_wait()
   // lift.score();
@@ -1605,7 +1608,7 @@ void wall_to_ground_auto() {
   lift.set(Lift::FLOORPIN);
   chassis.pid_turn_set({47.5,-50.6},fwd,100,false);
 
-  chassis.pid_wait_quick_chain(8);
+  chassis.pid_wait_quick_chain(15);
   // FLOORPIN after the grab, not LEVEL_1: the pin rides low through the turn so it is less likely to fly out
   claw_autoclose(4000,Lift::LEVEL_1);
   chassis.pid_odom_ptp_set({{48, -50.8}, fwd, 60}, false,14,30);
@@ -1643,11 +1646,11 @@ void wall_to_ground_auto() {
   lift.set(Lift::FLOORPIN);
   chassis.pid_wait_quick_chain(5);
 
-  chassis.pid_turn_set({22,-24.5},fwd,60, false);
+  chassis.pid_turn_set({22,-24.7},fwd,60, false);
   chassis.pid_wait_quick_chain(8);
   
   claw_autoclose(4000,Lift::LEVEL_1);  // was LEVEL_2 - low through the turn, same as the pin before
-  chassis.pid_odom_ptp_set({{23, -24.5}, fwd, 70}, false, 13.5, 30);
+  chassis.pid_odom_ptp_set({{23, -24.7}, fwd, 70}, false, 13.5, 30);
   // Same as the pin before: grabbed 12-17 in out, then 0.60-0.70 s at the 30 cap
   if (wait_for_grab({23, -25})) {
     chassis.pid_odom_ptp_set({{23, -25.7}, fwd, 70}, false);
