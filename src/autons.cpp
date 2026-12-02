@@ -1022,7 +1022,6 @@ void skills_first_two_pins_driver() {
 
   // What autonomous() does before an auton, minus telemetry.autonStart(): on a comp switch telemetry calls an
   // auton during driver cut off right away, so this logs as part of driver instead
-  lift.pivotRawPower = 0;
   lift.pivotManual = false;
   if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN)
     lift.set(Lift::ZERO);

@@ -205,7 +205,6 @@ void competition_initialize() {
 #define RUN_AUTON(fn) (telemetry.autonName(#fn), fn())
 
 void autonomous() {
-  lift.pivotRawPower = 0;  // Clear manual pivot override left over from driver control
   lift.pivotManual = false;
   if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN)
     lift.set(Lift::ZERO);
@@ -297,17 +296,16 @@ void ez_template_extras() {
 /**
  * Driver layout:
  *   R1            toggle motor (hold)
- *   LEFT          driver score - drop driverScoreDrop, open claw, then all the way down to zero (at zero: only opens the claw)
+ *   DOWN          driver score - drop driverScoreDrop, open claw, then all the way down to zero (at zero: only opens the claw)
  *   R2            score - drop, open claw, then up scoreRise from where it let go (at zero: only opens the claw)
  *   L1 / L2       lift up / down a level - LEVEL_1 is on the front, every other level goes to the back.
  *                 From MATCHLOADING: lift up with the arm at FRONT_SCORING_ANGLE, then arm to FRONT_LEVEL_ANGLE
  *   L1 + L2       toggle Front / Back - keeps the same level (zero or LEVEL_1 go to back LEVEL_2).
  *                 The only way to the front LEVEL_2 / LEVEL_3.
  *                 Press both within chordWindow (100ms) of each other.
- *   UP            lift to LOADING_HEIGHT, arm to LOADING_ANGLE
- *   A             lift to MATCHLOADING_HEIGHT and arm to FRONT_ANGLE at full power, both at once
- *   X / B         raw lift up / down (hold)
- *   RIGHT / DOWN  raw pivot arm control (hold to move, release to hold angle)
+ *   RIGHT         lift to LOADING_HEIGHT, arm to LOADING_ANGLE (all the way back)
+ *   B             lift to MATCHLOADING_HEIGHT and arm to FRONT_ANGLE at full power, both at once
+ *   X / A         raw lift up / down (hold)
  *   Y             open / close claw
  *   UP + X        skills' first two pins (preload, then the LEVEL_1 ground pin), from the skills starting spot.
  *                 The sticks do nothing until it's done
@@ -328,11 +326,11 @@ void opcontrol() {
   int pendingTap = 0;    // 1 = L1 waiting to go up a level, -1 = L2 waiting to go down, 0 = none
   int tapTime = 0;       // ms the pending tap has waited
 
-  bool skillsMacroRan = false;  // UP + X ran - driver waits for both to be let go before UP / X work again
+  bool skillsMacroRan = false;  // UP + X ran - driver waits for both to be let go, so a held X doesn't raise the lift
 
   while (true) {
     // Skills first two pins (UP + X).  Put the robot on the skills starting spot first.  Driver gets the robot
-    // back once it's done.  Checked before everything else so UP / X don't also move the lift while held
+    // back once it's done.  Checked before everything else so X doesn't also move the lift while held
     bool up = controller.get_digital(DIGITAL_UP);
     bool x = controller.get_digital(DIGITAL_X);
     if (up && x && !skillsMacroRan) {
@@ -351,7 +349,7 @@ void opcontrol() {
 
     chassis.opcontrol_arcade_standard(ez::SPLIT);
 
-    if (controller.get_digital_new_press(DIGITAL_LEFT))
+    if (controller.get_digital_new_press(DIGITAL_DOWN))
       lift.driverScore();  // down driverScoreDrop, open the claw, then all the way down
     if (controller.get_digital_new_press(DIGITAL_R2))
       lift.score();
@@ -401,11 +399,11 @@ void opcontrol() {
     l1Last = l1;
     l2Last = l2;
 
-    if (controller.get_digital_new_press(DIGITAL_UP))
+    if (controller.get_digital_new_press(DIGITAL_RIGHT))
       lift.set(Lift::LOADING);
 
-    // Matchload (A)
-    if (controller.get_digital_new_press(DIGITAL_A)) {
+    // Matchload (B)
+    if (controller.get_digital_new_press(DIGITAL_B)) {
       claw.set(true);
       if (lift.state == Lift::MATCHLOADING) {
         claw_autoclose(5000, true);
@@ -413,24 +411,13 @@ void opcontrol() {
       lift.matchloadDriver();  // arm swings at full power while the lift goes down - auton's MATCHLOADING waits for the lift
     }
 
-    // Raw Lift (X up / B down)
-    // Only set() on the change - set() drops the manual arm hold, so calling it every frame
-    // would make the arm spring back after RIGHT / DOWN while X or B is held
+    // Raw Lift (X up / A down).  Only set() on the change, so the lift isn't re-targeted every frame while held
     if (controller.get_digital(DIGITAL_X)) {
       if (lift.state != Lift::RAW_UP) lift.set(Lift::RAW_UP);
-    } else if (controller.get_digital(DIGITAL_B)) {
+    } else if (controller.get_digital(DIGITAL_A)) {
       if (lift.state != Lift::RAW_DOWN) lift.set(Lift::RAW_DOWN);
     } else if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN) {
       lift.set(Lift::RAW_HOLD);
-    }
-
-    // Manual Pivot (Hold to move, release to lock angle)
-    if (controller.get_digital(DIGITAL_RIGHT)) {
-      lift.pivotRawPower = -90;
-    } else if (controller.get_digital(DIGITAL_DOWN)) {
-      lift.pivotRawPower = 90;
-    } else {
-      lift.pivotRawPower = 0;
     }
 
     // Claw Toggle (Y)
