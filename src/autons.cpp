@@ -1031,7 +1031,7 @@ void skillz() {
   lift.waitUntilCompletion(1000);
   lift.score();
   // claw.set(true);
-  lift.waitUntilCompletion(1000);
+  lift.waitUntilCompletion(1200);
 
   // MATCHLOAD START
   chassis.odom_y_set(-distReset.left(-chassis.odom_y_get()));
@@ -1073,23 +1073,24 @@ void skillz() {
   matchload_skillz(true, 2, 2);
   matchload_skillz(true, 2, 3);
 
-  // Park.  Doesn't need to be accurate - everything at 127 and chained, nothing waits to settle.
-  // Was 110 with a separate turn before the PTP and full waits on the last turn and drives
+  // Park.  Stay wide enough in x ({64.5, 0}) to clear goal 2 on the way up while avoiding jamming at x=67,
+  // then press into the spinner and hold on it before backing up to park.
   telemetry.step("park");
   chassis.pid_drive_set(13, 127, false);
   chassis.pid_wait_quick_chain();
-  chassis.pid_odom_ptp_set({{67, 0}, rev, 127}, false);  // turns on the way - no turn before it
+  chassis.pid_odom_ptp_set({{68, 0}, rev, 127}, false);  // high x to swing wide past goal 2 on the way to the roller
   chassis.pid_wait_quick_chain();
-  // The toggle runs its 650 ms in the background while the robot turns and drives - it doesn't have to be stopped
+  // Start the spinner right as we turn in and keep it running through the dwell
   pros::Task([] {
     toggleMotor.move(127);
-    pros::delay(1800);
+    pros::delay(2200);
     toggleMotor.move(0);
   });
   chassis.pid_turn_set(90, 127);
   chassis.pid_wait_quick_chain();
-  chassis.pid_drive_set(5, 127, false);
+  chassis.pid_drive_set(6, 127, false);  // press firmly into the spinner wall
   chassis.pid_wait_quick();
+  pros::delay(500);  // stay on the spinner longer before backing off to park
   chassis.pid_drive_set(-52, 127, false);
   chassis.pid_wait_quick();
   lift.scoreDropSpeed = normal_drop_speed;
