@@ -18,8 +18,8 @@ class BackedSensor {
   // keepTolerance: back from a dropout within this of the motor's value means it kept its count - the offset stays.
   // maxJump: a reading that moves more than this in one frame is the sensor resetting, not the mechanism moving
   BackedSensor(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump);
-  void zero(double motorDeg);    // right after the sensor's reset_position() and the motor's tare
-  void update(double motorDeg);  // once per lift task frame.  motorDeg is PROS_ERR_F when the motor's unplugged
+  void zero(double motorDeg);             // right after the sensor's reset_position() and the motor's tare
+  void update(double motorDeg);           // once per lift task frame.  motorDeg is PROS_ERR_F when the motor's unplugged
   double get() const { return value; }    // degrees from where zero() was called
   bool known() const { return isKnown; }  // false: the sensor's out and the motor can't stand in - don't drive off get()
 
@@ -96,8 +96,9 @@ class Lift {
   void driverScore();                              // LEFT's score - same as score() up to the release (but drops driverScoreDrop, never below
                                                    // ZERO_HEIGHT), then goes all the way down to ZERO.  At zero it only opens the claw.
   void startScore(bool toZero);                    // what score() and driverScore() both call
-  void matchloadDriver();                          // A's MATCHLOADING - the arm swings at matchloadSwingPower while the lift
-                                                   // goes down, instead of waiting for MATCHLOADING_PIVOT_HEIGHT like auton
+  void matchloadDriver(double above = 0);          // B's MATCHLOADING - the arm swings at matchloadSwingPower while the lift
+                                                   // goes down, instead of waiting for MATCHLOADING_PIVOT_HEIGHT like auton.
+                                                   // above: the lift goes this far over MATCHLOADING_HEIGHT (UP's MATCHLOADING_UP)
   void setPivot(double angle);                     // swings the arm to angle and keeps it there until the next set() - the lift doesn't move
   void toggleFrontBack();                          // flips isBackMode and keeps the same level - zero or LEVEL_1 go to back LEVEL_2
   double levelHeight(LiftState level, bool back);  // the height a state aims for, front or back
@@ -130,6 +131,7 @@ class Lift {
   int matchloadPushPower = 40;        // MATCHLOADING - raw power swinging the arm to FRONT_ANGLE and pushing it into the hardstop  (PLACEHOLDER)
   int matchloadSwingPower = 127;      // driver's A (matchloadDriver()) swings at this, then pushes at matchloadPushPower once it lands
   bool driverSwing = false;           // this MATCHLOADING came from matchloadDriver() - set() clears it
+  double matchloadAbove = 0;          // MATCHLOADING aims this far over MATCHLOADING_HEIGHT - matchloadDriver() sets it, set() clears it
   double matchloadPushTolerance = 2;  // degrees - within this of FRONT_ANGLE (or past it) counts as landed  (PLACEHOLDER)
   int matchloadPushTime = 300;        // ms it keeps pushing after it lands - then plain P holds FRONT_ANGLE  (PLACEHOLDER)
   int matchloadPushLeft = 0;          // ms of pushing left since it landed
@@ -180,6 +182,7 @@ class Lift {
   // Heights in rotation sensor degrees.  PLACEHOLDERS - tune on the robot
   double ZERO_HEIGHT = 0;
   double MATCHLOADING_HEIGHT = -10;
+  double MATCHLOADING_UP = 700.8;            // driver's UP matchloads this far above MATCHLOADING_HEIGHT  (PLACEHOLDER)
   double MATCHLOADING_PIVOT_HEIGHT = 192.8;  // auton's MATCHLOADING doesn't swing the arm until the lift is below this (driver's A doesn't wait)
   double LOADING_HEIGHT = 0;
   double FLOORPIN_HEIGHT = 217.9;

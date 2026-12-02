@@ -307,8 +307,10 @@ void ez_template_extras() {
  *   B             lift to MATCHLOADING_HEIGHT and arm to FRONT_ANGLE at full power, both at once
  *   X / A         raw lift up / down (hold)
  *   Y             open / close claw
- *   UP + X        start of skills, from the skills starting spot: places the preload, picks up the ground pin and turns
- *                 to goal 1 with the lift at LEVEL_1 - drive in and score it yourself.
+ *   UP            same as B, but the lift goes MATCHLOADING_UP above MATCHLOADING_HEIGHT.  Waits chordWindow for
+ *                 X first, so UP + X never moves the lift
+ *   UP + X        start of skills, from the skills starting spot: places the preload, then picks up and scores the
+ *                 ground pin (LEVEL_1) and the next pin (LEVEL_2) on goal 1.  Stops at the goal with the claw open.
  *                 The sticks do nothing until it's done
  */
 void opcontrol() {
@@ -328,15 +330,28 @@ void opcontrol() {
   int tapTime = 0;       // ms the pending tap has waited
 
   bool skillsMacroRan = false;  // UP + X ran - driver waits for both to be let go, so a held X doesn't raise the lift
+  bool upLast = false;
+  bool upPending = false;  // UP tapped, waiting chordWindow for X before it moves the lift
+  int upTapTime = 0;       // ms the UP tap has waited
+
+  // B (above 0) and UP (above MATCHLOADING_UP): open the claw and swing the arm to FRONT_ANGLE at full power while the
+  // lift goes to MATCHLOADING_HEIGHT + above - auton's MATCHLOADING waits for the lift.  Pressed again at the same
+  // height, the claw closes by itself once it sees a pin and lifts the arm out of the loader
+  auto matchload = [](double above) {
+    claw.set(true);
+    if (lift.state == Lift::MATCHLOADING && lift.matchloadAbove == above) claw_autoclose(5000, true);
+    lift.matchloadDriver(above);
+  };
 
   while (true) {
-    // Skills first two pins (UP + X).  Put the robot on the skills starting spot first.  Driver gets the robot
+    // Skills first three pins (UP + X).  Put the robot on the skills starting spot first.  Driver gets the robot
     // back once it's done.  Checked before everything else so X doesn't also move the lift while held
     bool up = controller.get_digital(DIGITAL_UP);
     bool x = controller.get_digital(DIGITAL_X);
     if (up && x && !skillsMacroRan) {
-      skills_first_two_pins_driver();
+      skills_first_three_pins_driver();
       skillsMacroRan = true;
+      upPending = false;
     }
     if (skillsMacroRan) {
       if (up || x) {
@@ -345,6 +360,20 @@ void opcontrol() {
       }
       skillsMacroRan = false;
     }
+
+    // UP alone - B's matchload, MATCHLOADING_UP higher.  Like the L1 / L2 taps, it waits until it's let go, or
+    // chordWindow ms.  X down in that time runs the skills macro above instead
+    if (up && !upLast) {
+      upPending = true;
+      upTapTime = 0;
+    } else if (upPending) {
+      upTapTime += ez::util::DELAY_TIME;
+      if (!up || upTapTime >= chordWindow) {
+        matchload(lift.MATCHLOADING_UP);
+        upPending = false;
+      }
+    }
+    upLast = up;
 
     ez_template_extras();
 
@@ -404,13 +433,7 @@ void opcontrol() {
       lift.set(Lift::LOADING);
 
     // Matchload (B)
-    if (controller.get_digital_new_press(DIGITAL_B)) {
-      claw.set(true);
-      if (lift.state == Lift::MATCHLOADING) {
-        claw_autoclose(5000, true);
-      }
-      lift.matchloadDriver();  // arm swings at full power while the lift goes down - auton's MATCHLOADING waits for the lift
-    }
+    if (controller.get_digital_new_press(DIGITAL_B)) matchload(0);
 
     // Raw Lift (X up / A down).  Only set() on the change, so the lift isn't re-targeted every frame while held
     if (controller.get_digital(DIGITAL_X)) {

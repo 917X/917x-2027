@@ -932,10 +932,11 @@ void matchload_skillz(bool back, int goal, int level) {
   }
 }
 
-// The start of skills, from the starting spot: places the preload on goal 1, then picks up the ground pin at
-// (24, -31.5) and turns to goal 1 with the lift at LEVEL_1.  Sets the skills lift and turn settings first.
-// skillz() starts with it, and skills_first_two_pins_driver() runs it alone for driver (UP + X), who scores the pin
-static void skills_first_two_pins() {
+// The start of skills, from the starting spot: places the preload on goal 1, picks up the ground pin at (24, -31.5)
+// and scores it on goal 1 at LEVEL_1, then picks up the pin at (48.1, -48) and scores it on goal 1 at LEVEL_2.
+// Sets the skills lift and turn settings first.  skillz() starts with it and goes on to the matchloads, and
+// skills_first_three_pins_driver() runs it alone for driver (UP + X)
+static void skills_first_three_pins() {
   lift.matchloadPushTolerance = 1;
   lift.scoreDropSpeed = SKILLS_SCORE_DROP_SPEED;
   lift.scoreReleaseTime = SKILLS_RELEASE_MS;
@@ -1001,37 +1002,6 @@ static void skills_first_two_pins() {
   telemetry.step("score LEVEL_1 (27.2, -48)");
   chassis.pid_turn_set({27.7, -48}, fwd, 127);
   chassis.pid_wait();
-}
-
-void skills_first_two_pins_driver() {
-  const double normal_push_tolerance = lift.matchloadPushTolerance;  // all put back at the end, for driver
-  const int normal_drop_speed = lift.scoreDropSpeed;
-  const int normal_release_ms = lift.scoreReleaseTime;
-  const pros::motor_brake_mode_e_t normal_brake = chassis.drive_brake_get();
-
-  // What autonomous() does before an auton, minus telemetry.autonStart(): on a comp switch telemetry calls an
-  // auton during driver cut off right away, so this logs as part of driver instead
-  lift.pivotManual = false;
-  if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN)
-    lift.set(Lift::ZERO);
-  chassis.pid_targets_reset();
-  chassis.drive_imu_reset();
-  chassis.drive_sensor_reset();
-  chassis.drive_brake_set(pros::E_MOTOR_BRAKE_HOLD);
-  telemetry.event("UP + X: skills first two pins");
-
-  skills_first_two_pins();
-
-  lift.matchloadPushTolerance = normal_push_tolerance;
-  lift.scoreDropSpeed = normal_drop_speed;
-  lift.scoreReleaseTime = normal_release_ms;
-  chassis.drive_brake_set(normal_brake);
-}
-
-void skillz() {
-  const int normal_drop_speed = lift.scoreDropSpeed;  // put back at the end, for driver
-  const int normal_release_ms = lift.scoreReleaseTime;
-  skills_first_two_pins();
 
   chassis.pid_drive_set(17, 85, false);  // was 70
   chassis.pid_wait();
@@ -1067,6 +1037,39 @@ void skillz() {
   // claw.set(true);
   lift.waitUntilCompletion(1200);
   pros::delay(SKILLS_GOAL1_PIN3_AFTER_SCORE_MS);
+}
+
+void skills_first_three_pins_driver() {
+  const double normal_push_tolerance = lift.matchloadPushTolerance;  // all put back at the end, for driver
+  const int normal_drop_speed = lift.scoreDropSpeed;
+  const int normal_release_ms = lift.scoreReleaseTime;
+  const pros::motor_brake_mode_e_t normal_brake = chassis.drive_brake_get();
+
+  // What autonomous() does before an auton, minus telemetry.autonStart(): on a comp switch telemetry calls an
+  // auton during driver cut off right away, so this logs as part of driver instead
+  lift.pivotManual = false;
+  if (lift.state == Lift::RAW_UP || lift.state == Lift::RAW_DOWN)
+    lift.set(Lift::ZERO);
+  chassis.pid_targets_reset();
+  chassis.drive_imu_reset();
+  chassis.drive_sensor_reset();
+  chassis.drive_brake_set(pros::E_MOTOR_BRAKE_HOLD);
+  telemetry.event("UP + X: skills first three pins");
+
+  skills_first_three_pins();
+  // An autoclose that never saw its pin is still waiting - cancel it, or it could shut the claw on the driver later
+  ++claw_close_id;
+
+  lift.matchloadPushTolerance = normal_push_tolerance;
+  lift.scoreDropSpeed = normal_drop_speed;
+  lift.scoreReleaseTime = normal_release_ms;
+  chassis.drive_brake_set(normal_brake);
+}
+
+void skillz() {
+  const int normal_drop_speed = lift.scoreDropSpeed;  // put back at the end, for driver
+  const int normal_release_ms = lift.scoreReleaseTime;
+  skills_first_three_pins();
 
   // MATCHLOAD START
   chassis.odom_y_set(-distReset.left(-chassis.odom_y_get()));

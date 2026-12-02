@@ -133,7 +133,7 @@ void Lift::liftControl() {
         target = ZERO_HEIGHT;
         break;
       case MATCHLOADING:
-        target = MATCHLOADING_HEIGHT;
+        target = MATCHLOADING_HEIGHT + matchloadAbove;
         // Auto: the arm holds its last angle until the lift is below MATCHLOADING_PIVOT_HEIGHT, then swings.
         // Driver (A - matchloadDriver()): it swings right away, while the lift goes down
         if (driverSwing || position < MATCHLOADING_PIVOT_HEIGHT) {
@@ -345,11 +345,13 @@ void Lift::set(LiftState state) {
   matchloadHolding = false;   // pressing A again pushes the arm in again, even if it's already there
   matchloadPushLeft = matchloadPushTime;
   driverSwing = false;        // only matchloadDriver() turns it on, so auton's MATCHLOADING keeps waiting for the lift
+  matchloadAbove = 0;         // same - auton's MATCHLOADING is always at MATCHLOADING_HEIGHT
   this->state = state;
 }
 
-void Lift::matchloadDriver() {
+void Lift::matchloadDriver(double above) {
   set(MATCHLOADING);
+  matchloadAbove = above;
   driverSwing = true;
 }
 
@@ -421,6 +423,7 @@ double Lift::levelHeight(LiftState level, bool back) {
 }
 
 double Lift::targetHeight() {
+  if (state == MATCHLOADING) return MATCHLOADING_HEIGHT + matchloadAbove;
   if (state <= LEVEL_5) return levelHeight(state, isBackMode);
   if (state == CUSTOM_HEIGHT) return customHeight;
   return height();  // raw, score and homing - use where it is now
