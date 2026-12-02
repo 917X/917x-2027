@@ -174,7 +174,14 @@ void initialize() {
  * the robot is enabled, this task will exit.
  */
 void disabled() {
-  // . . .
+  // Only after wall_to_ground_auto(), which sets the flag: open the claw 400 ms after the robot is disabled.  Cleared
+  // first so it fires once.  If driver starts inside the 400 ms this task is stopped and the claw stays shut
+  if (open_claw_on_disable) {
+    open_claw_on_disable = false;
+    pros::delay(400);
+    claw.set(true);  // true is open
+    telemetry.log("CLAW", "opened 400 ms after disable (wall_to_ground_auto)");
+  }
 }
 
 /**
@@ -328,6 +335,7 @@ void ez_template_extras() {
  */
 void opcontrol() {
   chassis.drive_brake_set(pros::E_MOTOR_BRAKE_COAST);
+  open_claw_on_disable = false;  // only the disable right after wall_to_ground_auto() opens the claw
   telemetry.timerClear();  // a disable mid-skills kills this task before timerStop(), so the timer would keep counting
   lift.pivotSpeed = 127;   // autons drop it to 60 for some moves - an auton cut off there would leave driver's arm slow
 

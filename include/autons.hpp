@@ -27,6 +27,9 @@ void matchload_skillz(bool back = true, int goal = 1, int level = 3);
 void skillz();
 void sawpKinda();
 void wall_to_ground_auto();
+// Set by wall_to_ground_auto() only.  disabled() in main.cpp opens the claw 400 ms after the robot is disabled when
+// this is set, then clears it.  opcontrol() clears it too
+extern bool open_claw_on_disable;
 void wall_auto();
 void five_pin_four_stack();
 void four_pin_three_stack();

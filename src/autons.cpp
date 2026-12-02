@@ -1511,7 +1511,10 @@ static void wait_for_ptp_stall(ez::pose target, double stall_in = 0.3) {
 // Set once wall_to_ground_auto() is on its last leg with the lift up at the last goal's height
 static bool wall_to_ground_last_leg = false;
 
+bool open_claw_on_disable = false;  // see autons.hpp
+
 void wall_to_ground_auto() {
+  open_claw_on_disable = true;  // only this auton: drop the pin 400 ms after the field disables the robot
   lift.matchloadPushTolerance = 1;
   lift.pivotSpeed = 127;
   // Safety net: opens the claw 14.5 s in, wherever the route has got to.  The field has cut every logged run off at
@@ -1585,14 +1588,14 @@ void wall_to_ground_auto() {
   // on runs 165-175 and 199-201 this closes 0.05-0.23 s sooner, heading within 0.8 deg of before
   wait_for_swing_stall();
   claw.set(false);
-  chassis.pid_drive_set(-1.8, 60, false);
+  chassis.pid_drive_set(-1.6, 60, false);
   chassis.pid_wait_quick_chain(5);
   
   // 50, not faster: at 70 this turn was 0.24 s quicker (run 173) but pins flew out of the claw
-  chassis.pid_turn_set({21,-48},fwd,50,ccw,true);
+  chassis.pid_turn_set({21,-48.3},fwd,50,ccw,true);
   lift.set(Lift::LEVEL_1);
   chassis.pid_wait_quick_chain(8);
-  chassis.pid_drive_set(7.9, 60, false);
+  chassis.pid_drive_set(7.8 , 60, false);
   lift.setPivot(260);
   wait_for_goal_contact();  // was pid_wait()
   // lift.score();
@@ -1611,7 +1614,7 @@ void wall_to_ground_auto() {
   chassis.pid_wait_quick_chain(15);
   // FLOORPIN after the grab, not LEVEL_1: the pin rides low through the turn so it is less likely to fly out
   claw_autoclose(4000,Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{48, -50.8}, fwd, 60}, false,14,30);
+  chassis.pid_odom_ptp_set({{48, -50.8}, fwd, 60}, false,15,30);
   // The claw grabs 11-12 in before the point, then the 30 cap held the robot at a crawl for the rest (0.64-0.71 s,
   // runs 165-172).  Once the pin is in, same move again without the cap
   if (wait_for_grab({48, -51})) {
@@ -1668,7 +1671,7 @@ void wall_to_ground_auto() {
   // goes up on the straight.  It needs about 0.6 s and the straight takes 0.9 s
   pros::delay(300);
   lift.setHeight(2200);
-  lift.setPivot(260);
+  lift.setPivot(270);
   wall_to_ground_last_leg = true;
   chassis.pid_wait_quick_chain();
   chassis.pid_drive_set(8, 50, false);
