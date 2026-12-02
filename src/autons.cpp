@@ -712,7 +712,7 @@ static void skills_grab_matchload(double loader_x, ez::pose out, const std::func
   // SKILLS_LOADER_FAST_SPEED for the first SKILLS_LOADER_FAST_IN, then the old 40 for the rest, so it meets the loader like before
   uint32_t entry_ms = pros::millis();
   ez::pose entry = chassis.odom_pose_get();
-  chassis.pid_odom_ptp_set({{loader_x, -62}, fwd, SKILLS_LOADER_FAST_SPEED}, false);
+  chassis.pid_odom_ptp_set({{loader_x, -63}, fwd, SKILLS_LOADER_FAST_SPEED}, false);
   wait_for([&] { return dist_from(entry.x, entry.y) >= SKILLS_LOADER_FAST_IN; }, 400);
   chassis.pid_speed_max_set(40);
   int until_reset = 400 - static_cast<int>(pros::millis() - entry_ms);  // distance reset 400 ms in, like before
@@ -810,20 +810,25 @@ void matchload_skillz(bool back, int goal, int level) {
     lift.LEVEL_1_HEIGHT += SKILLS_GOAL2_PIN2_SCORE_UP;
   }
 
-  // Pick fwd or rev to {60, -48} based on which way the robot is currently facing so this can be repeated
+  // Pick fwd or rev to {61, -48} based on which way the robot is currently facing so this can be repeated
+  double cur_x = chassis.odom_x_get();
+  double cur_y = chassis.odom_y_get();
   double theta_rad = util::to_rad(chassis.odom_theta_get());
-  double dx = 60.0 - chassis.odom_x_get();
-  double dy = -48.0 - chassis.odom_y_get();
+  double dx = 60.0 - cur_x;
+  double dy = -48.0 - cur_y;
   ez::drive_directions approach_dir = (dx * sin(theta_rad) + dy * cos(theta_rad)) >= 0 ? fwd : rev;
 
-  chassis.pid_odom_ptp_set({{61, -48}, approach_dir, 110}, false);
-  lift.setHeight(-10);
+  // Coming out of goal 2 (front or back), pull out half the distance and go the rest of the way straight into the loader
+  double exit_x = (goal == 2) ? (cur_x + 61.0) / 2.0 : 61.0;
+  double exit_y = (goal == 2) ? (cur_y + -48.0) / 2.0 : -48.0;
+  chassis.pid_odom_ptp_set({{exit_x, exit_y}, approach_dir, 110}, false);
+  lift.set(Lift::MATCHLOADING);  // start lowering + swinging arm from BACK_ANGLE during the drive so it's ready in time
   claw.set(true);
   chassis.pid_wait_quick_chain();  // straight into the turn - it settles fully, so the distance reset after it is the same
 
-  lift.set(Lift::MATCHLOADING);
   chassis.pid_turn_set(180, 127);
   chassis.pid_wait();
+  lift.waitUntilCompletion(800, true);  // ensure arm finished swinging to MATCHLOADING before entering loader
   chassis.odom_x_set(distReset.left(chassis.odom_x_get()));
   std::cout << chassis.odom_x_get() << ", " << chassis.odom_y_get() << ", " << chassis.odom_theta_get() << std::endl;
 
@@ -888,7 +893,7 @@ void matchload_skillz(bool back, int goal, int level) {
     pros::delay(SKILLS_AFTER_SCORE_MS);
   } else if (back) {
     // 2nd goal - BACK
-    chassis.pid_turn_set({49.5, -30}, rev, 127);
+    chassis.pid_turn_set({50.5, -30}, rev, 127);
     if (level != 0) lift.waitUntilCompletion(4000);
     chassis.pid_wait_quick_chain();
     skills_back_into_goal(-22);
@@ -897,12 +902,12 @@ void matchload_skillz(bool back, int goal, int level) {
     pros::delay(SKILLS_AFTER_SCORE_MS);
   } else {
     // 2nd goal - FRONT
-    chassis.pid_turn_set({50.5, -31}, fwd, 90);
+    chassis.pid_turn_set({51.5, -31}, fwd, 90);
     chassis.pid_wait();
     if (level != 0) lift.waitUntilCompletion(4000);
     // After the lift's there, so the arm doesn't leave FRONT_SCORING_ANGLE early.  score() keeps this angle
     if (level == 1) lift.setPivot(lift.FRONT_LEVEL_ANGLE + SKILLS_GOAL2_PIN2_ARM_UP);
-    skills_front_place(50.5, -31);
+    skills_front_place(51.5, -31);
     release_pin();
   }
 
@@ -942,7 +947,7 @@ void skillz() {
   lift.pivotSpeed = 60;
   // lift.set(Lift::FLOORPIN);
   lift.setHeight(290);
-  lift.setPivot(268);
+  lift.setPivot(272);
   // chassis.pid_odom_ptp_set({{14.9, -48.5}, fwd, 90}, false);
   // chassis.pid_wait_quick();
   telemetry.step("drive to first goal");
@@ -993,10 +998,10 @@ void skillz() {
   claw.set(true);
 
   telemetry.step("get pin (47.8, -46)");
-  chassis.pid_turn_set({48.5, -47.5}, fwd, 127);
+  chassis.pid_turn_set({48.1, -48.0}, fwd, 127);
   chassis.pid_wait_quick_chain();  // same as the turn to the first pin
   claw_autoclose(7000, Lift::LEVEL_2);
-  chassis.pid_odom_ptp_set({{48.5, -47.5}, fwd, 70}, false, 14, 30);
+  chassis.pid_odom_ptp_set({{48.1, -48.0}, fwd, 70}, false, 14, 30);
   chassis.pid_wait();
   bool had_pin2 = claw_closed();  // autoclose usually closed it during the drive - then there's nothing to wait for
   claw.set(false);
@@ -1043,9 +1048,9 @@ void skillz() {
     lift.setPivot(268);  // was 270 - lower is tilted further up
   });
 
-  chassis.pid_turn_set({50.5, -31}, fwd, 127);
+  chassis.pid_turn_set({51.5, -31}, fwd, 127);
   chassis.pid_wait();
-  skills_front_place(50.5, -31);
+  skills_front_place(51.5, -31);
   lift.setHeight(500);
   pros::delay(250);
   claw.set(true);
@@ -1203,11 +1208,13 @@ void sawpKinda() {
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait_quick_chain();
 
+  telemetry.step("get pin (1, -33)");
   chassis.pid_turn_set({0, -28}, fwd, 127);
   chassis.pid_wait_quick_chain();
   claw_autoclose(7000, Lift::LEVEL_1);
   chassis.pid_odom_ptp_set({{1, -33}, fwd, 60}, false, 10, 40);
   chassis.pid_wait();
+  telemetry.step("score LEVEL_1 (24, -48)");
   chassis.pid_turn_set({24, -48}, fwd, 127);
   chassis.pid_wait();
   chassis.pid_drive_set(30, 70, false);
@@ -1218,7 +1225,7 @@ void sawpKinda() {
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
 
-  telemetry.step("get pin (23, -34)");
+  telemetry.step("get pin (24.5, -27)");
   chassis.pid_turn_set({24.5, -27}, fwd, 127);  // 18.5
   chassis.pid_wait_quick_chain();
   claw_autoclose(7000, Lift::LEVEL_2);
@@ -1226,7 +1233,7 @@ void sawpKinda() {
   chassis.pid_wait();
   // pros::delay(750);
   lift.set(Lift::LEVEL_2);
-  telemetry.step("score LEVEL_1 (27.2, -48)");
+  telemetry.step("score LEVEL_2 (30, -48.2)");
   chassis.pid_turn_set({30, -48.2}, fwd, 127);
   chassis.pid_wait();
 
@@ -1241,7 +1248,7 @@ void sawpKinda() {
   lift.set(Lift::MATCHLOADING);
   claw.set(true);
 
-  telemetry.step("get pin (47.8, -46)");
+  telemetry.step("get pin (48.5, -49.8)");
   chassis.pid_turn_set({48.5, -49.8}, fwd, 127);
   chassis.pid_wait();
   claw_autoclose(7000, Lift::LEVEL_3);
@@ -1250,7 +1257,7 @@ void sawpKinda() {
   claw.set(false);
   lift.set(Lift::LEVEL_3);
 
-  telemetry.step("score LEVEL_2 (31, -49)");
+  telemetry.step("score LEVEL_3 (31, -53)");
   chassis.pid_turn_set({31, -53}, fwd, 100);
   chassis.pid_wait();
   // chassis.pid_odom_ptp_set({{31, -49}, fwd, 70}, false);
@@ -1316,6 +1323,7 @@ void wall_auto() {
   lift.pivotSpeed = 127;
 
   // first wall pin
+  telemetry.step("get first wall pin (22.1, -63)");
   chassis.pid_odom_ptp_set({{2, -51}, rev, 100}, false);
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
@@ -1331,6 +1339,7 @@ void wall_auto() {
   claw.set(false);
 
   // pros::delay(300);
+  telemetry.step("score first wall pin (24, -49)");
   chassis.pid_odom_ptp_set({{10, -63.5}, rev, 80}, false);
   lift.set(Lift::LEVEL_1);
   chassis.pid_wait_quick_chain();
@@ -1344,6 +1353,7 @@ void wall_auto() {
   chassis.pid_wait_quick_chain(3);
 
   // second pin
+  telemetry.step("get second wall pin (-15, -63)");
   chassis.pid_odom_ptp_set({{-1.4, -51}, rev, 80}, false);
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait_quick_chain();
@@ -1356,6 +1366,7 @@ void wall_auto() {
   chassis.pid_swing_set(ez::RIGHT_SWING, 180, 100, 0);
   chassis.pid_wait();
   claw.set(false);
+  telemetry.step("score second wall pin (-24, -48)");
   chassis.pid_odom_ptp_set({{-16, -61.5}, rev, 80}, false);
   lift.set(Lift::LEVEL_1);
   chassis.pid_wait_quick_chain();
@@ -1402,6 +1413,7 @@ void wall_to_ground_auto() {
   lift.pivotSpeed = 127;
 
   // first wall pin
+  telemetry.step("get wall pin (22.1, -63)");
   chassis.pid_odom_ptp_set({{2, -51}, rev, 100}, false);
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
@@ -1419,6 +1431,7 @@ void wall_to_ground_auto() {
   pros::delay(300);
 
   // score wallpin
+  telemetry.step("score wall pin LEVEL_1");
   chassis.pid_swing_set(ez::LEFT_SWING, -45, 100, -90);
   lift.set(Lift::LEVEL_1);
   chassis.pid_wait();
@@ -1426,6 +1439,7 @@ void wall_to_ground_auto() {
   chassis.pid_wait_quick_chain();
   lift.score();
   pros::delay(500);
+  telemetry.step("get ground pin (44, -54)");
   chassis.pid_drive_set(-10, 80);
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait_quick_chain();
@@ -1433,6 +1447,7 @@ void wall_to_ground_auto() {
   chassis.pid_odom_ptp_set({{44, -54}, fwd, 70}, false, 10, 30);
   chassis.pid_wait();
 
+  telemetry.step("score LEVEL_2 (24, -50)");
   chassis.pid_turn_set({24, -50}, fwd, 80, false);
   chassis.pid_wait();
 
@@ -1440,6 +1455,7 @@ void wall_to_ground_auto() {
   chassis.pid_wait();
   lift.score();
   pros::delay(500);
+  telemetry.step("get ground pin (24, -24)");
   chassis.pid_drive_set(-10, 60, false);
   chassis.pid_wait();
 
@@ -1447,6 +1463,7 @@ void wall_to_ground_auto() {
   chassis.pid_odom_ptp_set({{24, -24}, fwd, 80}, false, 10, 40);
   chassis.pid_wait();
 
+  telemetry.step("score LEVEL_3 (24, -48)");
   chassis.pid_turn_set({24, -48}, fwd, 80, false);
   chassis.pid_wait();
   chassis.pid_drive_set(14, 60, false);
