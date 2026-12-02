@@ -135,7 +135,7 @@ class Lift {
   double MATCHLOADING_HEIGHT = -10;
   double MATCHLOADING_PIVOT_HEIGHT = 192.8;  // auton's MATCHLOADING doesn't swing the arm until the lift is below this (driver's A doesn't wait)
   double LOADING_HEIGHT = 0;
-  double FLOORPIN_HEIGHT = 658.9;
+  double FLOORPIN_HEIGHT = 648.9;
 
   // Front Heights (Levels 1-3)
   double LEVEL_1_HEIGHT = 1476.8;

@@ -28,6 +28,7 @@ void skillz();
 void sawpKinda();
 void wall_to_ground_auto();
 void wall_auto();
+void five_pin_four_stack();
 void four_pin_three_stack();
 
 // void driver_side_three_pin();
