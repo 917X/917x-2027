@@ -603,7 +603,7 @@ void driver_side_three_pin() {
   double target = lift.ZERO_HEIGHT;
   double tolerance = 25.0;  // degrees
 
-  while (std::abs((lift.liftRotation.get_position() / 100.0) - target) > tolerance) {
+  while (std::abs(lift.height() - target) > tolerance) {
     pros::delay(10);
   }
 

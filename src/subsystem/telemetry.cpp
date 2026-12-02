@@ -111,12 +111,6 @@ int nextLine = 0;
 double clean(double v) { return std::isfinite(v) ? v : NAN; }
 double clean(int32_t v) { return v == PROS_ERR ? NAN : static_cast<double>(v); }  // PROS_ERR - unplugged
 
-// Rotation sensor in degrees, NAN if it's unplugged
-double rotationDeg(pros::Rotation& sensor) {
-  int32_t raw = sensor.get_position();
-  return raw == PROS_ERR ? NAN : raw / 100.0;
-}
-
 bool sided(Lift::LiftState s) { return s == Lift::LEVEL_2 || s == Lift::LEVEL_3; }
 const char* sideText(Lift::LiftState s, bool back) { return sided(s) ? (back ? " back" : " front") : ""; }
 bool hasTarget(Lift::LiftState s) { return s <= Lift::LEVEL_5 || s == Lift::CUSTOM_HEIGHT; }
@@ -395,7 +389,7 @@ void watchLift(uint32_t now) {
       char cycle[24] = "";
       if (lastScoreMs != 0) snprintf(cycle, sizeof(cycle), "  cycle %.1f s", (now - lastScoreMs) / 1000.0);
       telemetry.log("SCORE", "score #%d from %s%s  lift %.0f%s", ++scoreCount, Lift::stateName(lift.level),
-                    sideText(lift.level, back), rotationDeg(liftRotation), cycle);
+                    sideText(lift.level, back), lift.height(), cycle);
       lastScoreMs = now;
     } else {
       telemetry.log("LIFT", "%s%s -> %s%s", Lift::stateName(lastLift), sideText(lastLift, lastBack),
@@ -408,7 +402,7 @@ void watchLift(uint32_t now) {
   }
 
   if (!liftArrived) {
-    double pos = rotationDeg(liftRotation);
+    double pos = lift.height();
     if (std::isfinite(pos) && std::abs(pos - lift.targetHeight()) <= lift.waitTolerance) {
       liftArrived = true;
       telemetry.log("LIFT", "at %s%s in %lu ms", Lift::stateName(s), sideText(s, back), (unsigned long)(now - liftSetMs));
@@ -557,8 +551,8 @@ void writeRow(uint32_t now) {
   double e1, e2;
   modeErrors(dm, e1, e2);
   Lift::LiftState s = lift.state;
-  double liftPos = rotationDeg(liftRotation);
-  double armPos = rotationDeg(pivotRotation);
+  double liftPos = lift.height();
+  double armPos = lift.armAngle();
   double liftTgt = clean(lift.targetHeight());
   double armTgt = clean(lift.armTarget());
   double batt = pros::battery::get_capacity();

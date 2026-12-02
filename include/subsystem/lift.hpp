@@ -1,8 +1,50 @@
 #pragma once
+#include <atomic>
+#include <cmath>
+
 #include "EZ-Template/piston.hpp"
 #include "pros/motor_group.hpp"
 #include "pros/motors.hpp"
 #include "pros/rotation.hpp"
+
+// A rotation sensor with its motor's encoder as a backup.  A sensor that loses power for a moment (a loose cable,
+// static) reads PROS_ERR while it's gone and comes back counting from somewhere else.  On its own, the lift read
+// PROS_ERR as a height of about 21 million, drove down the whole time the sensor was out, then aimed for the wrong
+// heights after.  While the sensor works, this learns how far it turns per motor degree.  While it's out (PROS_ERR,
+// or a jump further in one frame than the mechanism can move), the motor stands in.  Once it has read steadily for
+// restoreFrames, an offset puts it back on the value the motor tracked.
+class BackedSensor {
+ public:
+  // keepTolerance: back from a dropout within this of the motor's value means it kept its count - the offset stays.
+  // maxJump: a reading that moves more than this in one frame is the sensor resetting, not the mechanism moving
+  BackedSensor(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump);
+  void zero(double motorDeg);    // right after the sensor's reset_position() and the motor's tare
+  void update(double motorDeg);  // once per lift task frame.  motorDeg is PROS_ERR_F when the motor's unplugged
+  double get() const { return value; }    // degrees from where zero() was called
+  bool known() const { return isKnown; }  // false: the sensor's out and the motor can't stand in - don't drive off get()
+
+ private:
+  static constexpr double learnMotorDeg = 180;  // the motor turns this far from the anchor before the ratio is used
+  static constexpr int restoreFrames = 5;       // 50 ms of steady readings before a sensor back from a dropout is used
+
+  pros::Rotation& sensor;
+  const char* name;
+  double keepTolerance;
+  double maxJump;
+  std::atomic<double> value{0};  // read from other tasks - the rest only from the lift task
+  std::atomic<bool> isKnown{true};
+  double offset = 0;  // value = reading + offset while the sensor's working
+  double lastReading = 0;
+  double lastMotor = 0;
+  double ratio = NAN;  // value degrees per motor degree - NAN until the motor has turned learnMotorDeg
+  double anchorValue = 0;
+  double anchorMotor = 0;  // the ratio is measured from here.  PROS_ERR_F: pick a new anchor on the next good frame
+  bool out = false;
+  double lostValue = 0;  // value and motor when it went out - the motor's estimate counts from here
+  double lostMotor = 0;
+  int outMs = 0;
+  int steadyFrames = 0;
+};
 
 // Lift state machine, same idea as Intake.  lift.set(Lift::LEVEL_3) moves the lift to and
 // holds that height, and swings the pivoting arm to the angle that goes with it.  The LEVELs
@@ -68,6 +110,11 @@ class Lift {
   pros::Motor& pivotMotor;
   pros::Rotation& pivotRotation;
   ez::Piston& claw;  // true is open.  SCORE opens it - opcontrol toggles it the rest of the time
+  // Read the lift and arm through these, not the rotation sensors - they ride through a sensor dropping out
+  BackedSensor liftSensor;
+  BackedSensor armSensor;
+  double height() const { return liftSensor.get(); }   // lift height in rotation sensor degrees
+  double armAngle() const { return armSensor.get(); }  // arm angle in rotation sensor degrees
   LiftState state = ZERO;
   LiftState level = ZERO;   // last ZERO..LEVEL_5 picked, so levelUp/levelDown still work after raw
   double customHeight = 0;  // where CUSTOM_HEIGHT aims - set by setHeight()

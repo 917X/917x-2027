@@ -214,7 +214,8 @@ bool hasTarget(Lift::LiftState s) { return s <= Lift::LEVEL_5 || s == Lift::CUST
 
 void checkLift(int dt, uint32_t now) {
   Lift::LiftState s = lift.state;
-  double pos = rotationDeg(liftRotation);
+  double pos = lift.height();
+  double sensorPos = rotationDeg(liftRotation);  // the sensor itself - NAN while it's out
   double target = lift.targetHeight();
   double rpm = liftMotors.get_actual_velocity();
 
@@ -236,7 +237,7 @@ void checkLift(int dt, uint32_t now) {
   // The motor turns but the sensor doesn't - everything the lift does goes off the sensor, so this is bad
   bool turning = s != Lift::HOMING && ok(rpm) && std::abs(rpm) > 30;
   if (!turning) liftSensorStill.reset();
-  bool blind = turning && liftSensorStill.held(pos, 3, dt) >= 300;
+  bool blind = turning && liftSensorStill.held(sensorPos, 3, dt) >= 300;
   if (liftSensor.update(blind, 0, dt, now) == Watch::STARTED)
     alert(true, "lift motor turning (%.0f rpm) but lift rot isn't moving - sensor loose?", rpm);
 
@@ -250,7 +251,8 @@ void checkLift(int dt, uint32_t now) {
 }
 
 void checkArm(int dt, uint32_t now) {
-  double pos = rotationDeg(pivotRotation);
+  double pos = lift.armAngle();
+  double sensorPos = rotationDeg(pivotRotation);  // the sensor itself - NAN while it's out
   double target = lift.armTarget();
   double rpm = pivotMotor.get_actual_velocity();
 
@@ -270,7 +272,7 @@ void checkArm(int dt, uint32_t now) {
 
   bool turning = ok(rpm) && std::abs(rpm) > 30;
   if (!turning) armSensorStill.reset();
-  bool blind = turning && armSensorStill.held(pos, 2, dt) >= 300;
+  bool blind = turning && armSensorStill.held(sensorPos, 2, dt) >= 300;
   if (armSensor.update(blind, 0, dt, now) == Watch::STARTED)
     alert(true, "arm motor turning (%.0f rpm) but arm rot isn't moving - sensor loose?", rpm);
 }

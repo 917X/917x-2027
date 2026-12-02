@@ -255,8 +255,8 @@ void ez_screen_task() {
       ez::screen_print("x: " + util::to_string_with_precision(chassis.odom_x_get()) +
                            "\ny: " + util::to_string_with_precision(chassis.odom_y_get()) +
                            "\na: " + util::to_string_with_precision(chassis.odom_theta_get()) +
-                           "\nlift: " + util::to_string_with_precision(liftRotation.get_position() / 100.0) +
-                           "\narm: " + util::to_string_with_precision(pivotRotation.get_position() / 100.0),
+                           "\nlift: " + util::to_string_with_precision(lift.height()) +
+                           "\narm: " + util::to_string_with_precision(lift.armAngle()),
                        1);
     }
 
