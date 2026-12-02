@@ -1538,6 +1538,7 @@ void wall_to_ground_auto() {
   telemetry.step("swing");
   chassis.pid_swing_exit_condition_set(90_ms, 2_deg, 150_ms, 7_deg, 100_ms, 100_ms);
   chassis.pid_swing_set(ez::LEFT_SWING, 80, 110);
+  
   chassis.pid_wait_quick_chain();
   chassis.odom_y_set(distReset.right(chassis.odom_y_get()));
   // chassis.pid_odom_ptp_set({{-0.5, -48.5}, rev, 90}, false);
@@ -1611,8 +1612,14 @@ void wall_to_ground_auto() {
   chassis.pid_odom_ptp_set({{48, -50.8}, fwd, 60}, false,14,30);
   // The claw grabs 11-12 in before the point, then the 30 cap held the robot at a crawl for the rest (0.64-0.71 s,
   // runs 165-172).  Once the pin is in, same move again without the cap
-  if (wait_for_grab({48, -51})) chassis.pid_odom_ptp_set({{48, -51}, fwd, 70}, false);
-  chassis.pid_wait();
+  if (wait_for_grab({48, -51})) {
+    chassis.pid_odom_ptp_set({{48, -51}, fwd, 70}, false);
+    // Carries speed into the turn instead of stopping first (0.1 s).  The pin rides low now, so it should stay in.
+    // If it swings out, put pid_wait() back here
+    chassis.pid_wait_quick_chain();
+  } else {
+    chassis.pid_wait();  // missed the pin: finish the slow approach and stop, as before
+  }
 
   //score first groundpin
   chassis.pid_turn_set({47,-30},fwd,80, false);
@@ -1643,9 +1650,12 @@ void wall_to_ground_auto() {
   // Same as the pin before: grabbed 12-17 in out, then 0.60-0.70 s at the 30 cap
   if (wait_for_grab({23, -25})) {
     chassis.pid_odom_ptp_set({{23, -25.7}, fwd, 70}, false);
+    // Carries speed into the last PTP's turn instead of stopping first (0.1 s).  If the pin swings out, put
+    // pid_wait() back here
+    chassis.pid_wait_quick_chain();
+  } else {
+    chassis.pid_wait();  // missed the pin: finish the slow approach and stop, as before
   }
-  // Stops here before the last PTP.  Carrying speed into that 60 deg turn could throw the pin
-  chassis.pid_wait();
   // Was pid_odom_set() (pure pursuit).  Its aim point is only 7 in ahead, and turning shifts the tracked position
   // ~5 in sideways, so the aim point swung behind the robot: every run turned 70-130 deg left when the point is
   // 48 deg left, and was still hooking back when the field cut it off.  PTP aims at the point itself, 39 in away
