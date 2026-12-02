@@ -1532,7 +1532,7 @@ void wall_to_ground_auto() {
   chassis.odom_pose_set({-0.5, -62.5, 180});
   telemetry.step("toggle");
   toggleMotor.move(127);
-  pros::delay(650);
+  pros::delay(550);
   toggleMotor.move(0);
 
   telemetry.step("swing");
@@ -1608,15 +1608,17 @@ void wall_to_ground_auto() {
   chassis.pid_wait_quick_chain(8);
   // FLOORPIN after the grab, not LEVEL_1: the pin rides low through the turn so it is less likely to fly out
   claw_autoclose(4000,Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{48, -50.6}, fwd, 60}, false,14,30);
+  chassis.pid_odom_ptp_set({{48, -50.8}, fwd, 60}, false,14,30);
   // The claw grabs 11-12 in before the point, then the 30 cap held the robot at a crawl for the rest (0.64-0.71 s,
   // runs 165-172).  Once the pin is in, same move again without the cap
   if (wait_for_grab({48, -51})) chassis.pid_odom_ptp_set({{48, -51}, fwd, 70}, false);
   chassis.pid_wait();
 
-  //score first wallpin
+  //score first groundpin
   chassis.pid_turn_set({47,-30},fwd,80, false);
-  lift.set(Lift::LEVEL_1);
+  lift.setHeight(1800);
+  lift.setPivot(260);
+
   chassis.pid_wait_quick_chain(7);
   // Was set before the turn.  From FLOORPIN the lift has about half as far to go, and the drive takes 0.6 s to reach
   // the goal
@@ -1633,7 +1635,7 @@ void wall_to_ground_auto() {
   lift.set(Lift::FLOORPIN);
   chassis.pid_wait_quick_chain(5);
 
-  chassis.pid_turn_set({22,-24},fwd,60, false);
+  chassis.pid_turn_set({22,-24.5},fwd,60, false);
   chassis.pid_wait_quick_chain(8);
   
   claw_autoclose(4000,Lift::FLOORPIN);  // was LEVEL_2 - low through the turn, same as the pin before
@@ -1668,7 +1670,7 @@ lift.matchloadPushTolerance = 1;
   chassis.odom_pose_set({-0.5, -62.5, 180});
   telemetry.step("toggle");
   toggleMotor.move(127);
-  pros::delay(600);
+  pros::delay(550);
   toggleMotor.move(0);
 
   telemetry.step("swing");
@@ -1755,17 +1757,17 @@ lift.matchloadPushTolerance = 1;
   // runs 165-172).  Once the pin is in, same move again without the cap
   if (wait_for_grab({48, -51})) chassis.pid_odom_ptp_set({{48, -51}, fwd, 70}, false);
   chassis.pid_wait();
-  lift.setHeight(2950);
+  lift.setHeight(3250);
 
   //score first GROUNDPIN
-  chassis.pid_turn_set({24,-52},fwd,120, false);
+  chassis.pid_turn_set({24,-48.5},fwd,120, false);
   chassis.pid_wait_quick_chain(7);
   // Was set before the turn.  From FLOORPIN the lift has about half as far to go, and the drive takes 0.6 s to reach
   // the goal
   lift.setHeight(2900);
   pros::delay(100);
   lift.setPivot(260);
-  chassis.pid_drive_set(21, 80, false);
+  chassis.pid_drive_set(22, 80, false);
   // The goal stops the robot 12.6-13.1 in in.  pid_wait_until(13) never fired in run 173 because the right side only
   // got 12.6 in, so the claw opened 0.5 s after the hit
   wait_for_goal_contact();
@@ -1798,10 +1800,10 @@ lift.matchloadPushTolerance = 1;
   // Was pid_wait().  No run has reached the goal on this drive (runs 202-210 were all cut off before it or just
   // after it started), so this one is an estimate: pid_wait() took 0.39-0.47 s after the hit at the other goals
   // (run 173) and this takes 0.2-0.3 s (runs 208-210, second and third goal).  About 0.2 s
-  // 100, not the default 200: lift.score() lowers the lift for 0.29 s before it opens the claw (runs 192, 193 and
-  // 198), so the claw opens about 0.45 s after the hit.  The jolt is gone 0.20-0.35 s after a hit (runs 202-210).
-  // The lift does start down while the robot is still settling.  About 0.1 s, estimated.  To revert: no argument
-  wait_for_goal_contact(100);
+  // Default 200, not 100.  100 was only safe while lift.score() came next, since that lowers the lift for 0.29 s
+  // before it opens the claw.  With claw.set(true) straight after, 100 would open the claw about 0.15 s after the
+  // hit, and the jolt lasts 0.20-0.35 s (runs 202-210)
+  wait_for_goal_contact();
   claw.set(true);
 }
 
@@ -1813,7 +1815,7 @@ lift.matchloadPushTolerance = 1;
   chassis.odom_pose_set({-0.5, -62.5, 180});
   telemetry.step("toggle");
   toggleMotor.move(127);
-  pros::delay(600);
+  pros::delay(550);
   toggleMotor.move(0);
 
   telemetry.step("swing");
@@ -1858,16 +1860,16 @@ lift.matchloadPushTolerance = 1;
   // run 173).  The PTP after it aims itself at the point either way
   chassis.pid_wait_quick_chain(8);
   chassis.pid_odom_ptp_set({{22., -63}, fwd, 50}, false, 15, 30);
-  // Was pid_wait().  The wall stopped the robot 1.8-2.6 in short and it sat there 0.24-0.35 s in runs 203, 204, 206,
-  // 210 and 213.  Replayed on runs 202-213: 0.24-0.29 s sooner in those, no change in the others
-  wait_for_ptp_stall({22., -63});
+  // Safe run: pid_wait(), not wait_for_ptp_stall() as in five_pin_four_stack().  That helper has not been run on
+  // the robot yet.  Costs up to 0.35 s when the wall stops the robot short (runs 203, 204, 206, 210 and 213)
+  chassis.pid_wait();
   chassis.pid_drive_set(-2, 50);
   chassis.pid_wait_quick_chain();
   chassis.pid_swing_exit_condition_set(90_ms, 2_deg, 90_ms, 7_deg, 90_ms, 90_ms);
   chassis.pid_swing_set(ez::LEFT_SWING, 180, 100, 0);
-  // Was pid_wait().  The wall stops this swing at 168-178 deg and the claw closed 0.15-0.30 s after it stalled
-  // (runs 202-210).  Replayed on those runs this closes 0.09-0.19 s sooner, heading within 0.2 deg of before
-  wait_for_swing_stall();
+  // Safe run: pid_wait(), not wait_for_swing_stall() as in five_pin_four_stack().  This is what grabbed the wall
+  // pin in all of runs 202-210.  Costs 0.09-0.19 s
+  chassis.pid_wait();
   claw.set(false);
   chassis.pid_drive_set(-1.8, 60, false);
   chassis.pid_wait_quick_chain(5);
@@ -1880,9 +1882,10 @@ lift.matchloadPushTolerance = 1;
   lift.setPivot(260);
   wait_for_goal_contact();  // was pid_wait()
   // lift.score();
-  lift.setHeight(1000);
-  claw.set(true);
-  pros::delay(200);
+  // lift.setHeight(1000);
+  // claw.set(true);
+  lift.score();
+  pros::delay(500);
 
   chassis.pid_drive_set(-3, 60, false);
   lift.setHeight(1100);
@@ -1903,20 +1906,19 @@ lift.matchloadPushTolerance = 1;
   lift.setHeight(2950);
 
   //score first GROUNDPIN
-  chassis.pid_turn_set({24,-52},fwd,120, false);
+  chassis.pid_turn_set({24,-48.5},fwd,90, false);
   chassis.pid_wait_quick_chain(7);
   // Was set before the turn.  From FLOORPIN the lift has about half as far to go, and the drive takes 0.6 s to reach
   // the goal
   lift.setHeight(2900);
   pros::delay(500);
   lift.setPivot(260);
-  chassis.pid_drive_set(21, 80, false);
+  chassis.pid_drive_set(22, 80, false);
   // The goal stops the robot 12.6-13.1 in in.  pid_wait_until(13) never fired in run 173 because the right side only
   // got 12.6 in, so the claw opened 0.5 s after the hit
   wait_for_goal_contact();
-  lift.setHeight(1200);
-  claw.set(true);
-  pros::delay(200);
+  lift.score();
+  pros::delay(700);
 
   // final pin
 
@@ -1928,10 +1930,10 @@ lift.matchloadPushTolerance = 1;
   chassis.pid_wait_quick_chain(8);
   
   claw_autoclose(4000,Lift::LEVEL_3);  // low through the turn, same as the pin before
-  chassis.pid_odom_ptp_set({{25, -30}, fwd, 70}, false, 14, 30);
+  chassis.pid_odom_ptp_set({{25, -30}, fwd, 60}, false, 14, 30);
   // Same as the pin before: grabbed 12-17 in out, then 0.60-0.70 s at the 30 cap
   if (wait_for_grab({25, -30})) {
-    chassis.pid_odom_ptp_set({{25, -30}, fwd, 70}, false);
+    chassis.pid_odom_ptp_set({{25, -30}, fwd, 60}, false);
   }
   lift.setHeight(3900);
   // Stops here before the last PTP.  Carrying speed into that 60 deg turn could throw the pin
@@ -1943,9 +1945,9 @@ lift.matchloadPushTolerance = 1;
   // Was pid_wait().  No run has reached the goal on this drive (runs 202-210 were all cut off before it or just
   // after it started), so this one is an estimate: pid_wait() took 0.39-0.47 s after the hit at the other goals
   // (run 173) and this takes 0.2-0.3 s (runs 208-210, second and third goal).  About 0.2 s
-  // 100, not the default 200: lift.score() lowers the lift for 0.29 s before it opens the claw (runs 192, 193 and
-  // 198), so the claw opens about 0.45 s after the hit.  The jolt is gone 0.20-0.35 s after a hit (runs 202-210).
-  // The lift does start down while the robot is still settling.  About 0.1 s, estimated.  To revert: no argument
-  wait_for_goal_contact(100);
+  // Default 200, not 100.  100 was only safe while lift.score() came next, since that lowers the lift for 0.29 s
+  // before it opens the claw.  With claw.set(true) straight after, 100 would open the claw about 0.15 s after the
+  // hit, and the jolt lasts 0.20-0.35 s (runs 202-210)
+  wait_for_goal_contact();
   claw.set(true);
 }
