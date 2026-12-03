@@ -678,6 +678,8 @@ const double SKILLS_GOAL2_PIN2_PICKUP_UP = 60;       // ...lift this much over M
 const double SKILLS_GOAL2_PIN2_SCORE_UP = 50;        // ...and this much over LEVEL_1_HEIGHT scoring it.  Was 0
 const int SKILLS_GOAL2_PIN2_BACKOUT_SPEED = 60;      // ...backs out of the loader with it at this instead of SKILLS_BACKOUT_SPEED
 const int SKILLS_GOAL2_PIN2_AFTER_BACKOUT_MS = 200;  // ...and waits this long after backing out, before turning to goal 2.  Was 0
+const double SKILLS_GOAL1_PIN5_HEIGHT_UP = 100;      // goal 1's LEVEL_5 pin (highest from the back): lift this much over BACK_LEVEL_5_HEIGHT
+const double SKILLS_GOAL1_PIN5_ARM_DOWN = 5;         // ...and arm at BACK_ANGLE - this.  Lower is further over the back, so flatter
 const int SKILLS_LOADER_FAST_SPEED = 70;             // into the matchloader...  Old: 40 the whole way
 const double SKILLS_LOADER_FAST_IN = 5;              // ...for this many inches, then 40 for the rest
 const double SKILLS_LOADER_CONTACT_Y = -58.6;        // odom y once the claw has a pin, pressed against the matchloader.  Median
@@ -823,6 +825,14 @@ void matchload_skillz(bool back, int goal, int level) {
     lift.MATCHLOADING_HEIGHT += SKILLS_GOAL2_PIN2_PICKUP_UP;
     lift.LEVEL_1_HEIGHT += SKILLS_GOAL2_PIN2_SCORE_UP;
   }
+  // Goal 1's LEVEL_5 pin scores a little higher with the arm flatter.  Put back after it scores, like goal2_pin2
+  bool goal1_pin5 = goal == 1 && level == 5;
+  const double back_level5_height = lift.BACK_LEVEL_5_HEIGHT;
+  const double back_angle = lift.BACK_ANGLE;
+  if (goal1_pin5) {
+    lift.BACK_LEVEL_5_HEIGHT += SKILLS_GOAL1_PIN5_HEIGHT_UP;
+    lift.BACK_ANGLE -= SKILLS_GOAL1_PIN5_ARM_DOWN;
+  }
 
   // Pick fwd or rev to {61, -48} based on which way the robot is currently facing so this can be repeated
   double cur_x = chassis.odom_x_get();
@@ -930,9 +940,13 @@ void matchload_skillz(bool back, int goal, int level) {
     lift.MATCHLOADING_HEIGHT = matchload_height;
     lift.LEVEL_1_HEIGHT = level1_height;
   }
+  if (goal1_pin5) {
+    lift.BACK_LEVEL_5_HEIGHT = back_level5_height;
+    lift.BACK_ANGLE = back_angle;
+  }
 }
 
-// The start of skills, from the starting spot: places the preload on goal 1, picks up the ground pin at (24, -31.5)
+// The start of skills, from the starting spot: places the preload on goal 1, picks up the ground pin at (23, -31.5)
 // and scores it on goal 1 at LEVEL_1, then picks up the pin at (48.1, -48) and scores it on goal 1 at LEVEL_2.
 // Sets the skills lift and turn settings first.  skillz() starts with it and goes on to the matchloads, and
 // skills_first_three_pins_driver() runs it alone for driver (UP + X)
@@ -987,13 +1001,13 @@ static void skills_first_three_pins() {
   lift.set(Lift::MATCHLOADING);
   chassis.pid_wait();
 
-  telemetry.step("get pin (23, -34)");
-  chassis.pid_turn_set({24, -31.5}, fwd, 127);  // 18.5
+  telemetry.step("get pin (23, -31.5)");
+  chassis.pid_turn_set({23, -31.5}, fwd, 127);  // 18.5
   // quick_chain, not pid_wait: the point-to-point below steers to the pin anyway.  The robot slides ~4 in during
   // this turn, so the turn's target moves and it used to sit ~8 deg off waiting on the exit (runs 117-121)
   chassis.pid_wait_quick_chain();
   claw_autoclose(7000, Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{24, -31.5}, fwd, 70}, false, 13, 30);
+  chassis.pid_odom_ptp_set({{23, -31.5}, fwd, 70}, false, 13, 30);
   chassis.pid_wait();
   // Was a flat 750 ms.  The claw has almost always closed before the drive ends (autoclose sends the lift up), so turn
   // once it's had a moment to grip.  No pin yet: waits up to the old 750 ms for it
@@ -1118,17 +1132,15 @@ void skillz() {
   chassis.pid_wait_quick_chain();
   chassis.pid_odom_ptp_set({{68, 0}, rev, 127}, false);  // high x to swing wide past goal 2 on the way to the roller
   chassis.pid_wait_quick_chain();
-  // Start the spinner right as we turn in and keep it running through the dwell
-  pros::Task([] {
-    toggleMotor.move(127);
-    pros::delay(2000);
-    toggleMotor.move(0);
-  });
   chassis.pid_turn_set(90, 127);
-  chassis.pid_wait_quick_chain();
+  // Chain 10 deg, not the default 3: the drive below holds heading 90, so it finishes the turn on the way in
+  chassis.pid_wait_quick_chain(10);
+  // Spinner on from the turn until the back-off starts.  It was a 2000 ms task, so it kept spinning ~1 s into the back-off
+  toggleMotor.move(127);
   chassis.pid_drive_set(6, 127, false);  // press firmly into the spinner wall
-  chassis.pid_wait_quick_chain();
-  pros::delay(500);  // stay on the spinner longer before backing off to park
+  chassis.pid_wait_quick_chain();        // the drive keeps pushing into the wall through the delay
+  pros::delay(250);                      // on the spinner before backing off to park.  Was 500
+  toggleMotor.move(0);
   chassis.pid_drive_set(-52, 127, false);
   chassis.pid_wait_quick();
   lift.scoreDropSpeed = normal_drop_speed;
