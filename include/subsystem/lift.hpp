@@ -12,10 +12,12 @@
 // PROS_ERR as a height of about 21 million, drove down the whole time the sensor was out, then aimed for the wrong
 // heights after.  While the sensor works, this learns how far it turns per motor degree.  While it's out (PROS_ERR,
 // or a jump further in one frame than the mechanism can move), the motor stands in.  Once it has read steadily for
-// restoreFrames, an offset puts it back on the value the motor tracked.
+// restoreFrames, an offset puts it back on the value the motor tracked - or, with no ratio learned yet or the motor
+// out too, on the last value it had before it went out.
 class BackedSensor {
  public:
-  // keepTolerance: back from a dropout within this of the motor's value means it kept its count - the offset stays.
+  // keepTolerance: back from a dropout within this of the motor's value (or its last value, with no motor to go
+  // off) means it kept its count - the offset stays.
   // maxJump: a reading that moves more than this in one frame is the sensor resetting, not the mechanism moving
   BackedSensor(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump);
   void zero(double motorDeg);             // right after the sensor's reset_position() and the motor's tare

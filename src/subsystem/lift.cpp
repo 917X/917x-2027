@@ -76,17 +76,18 @@ void BackedSensor::update(double motorDeg) {
   lastReading = reading;
   if (steadyFrames < restoreFrames) return;
 
-  // Back.  Within keepTolerance of the motor's value, it kept its count and the old offset still fits.  Otherwise it
-  // goes on the motor's value.  With no motor value, all it can do is assume it kept its count
-  bool keptCount = !estimating || std::abs(reading + offset - value) <= keepTolerance;
+  // Back.  Within keepTolerance of value, it kept its count and the old offset still fits.  Otherwise it carries on
+  // from value: the motor's estimate, or with no motor to go off, the last value it had - the lift and arm don't
+  // drive while !isKnown, so they're held where that value was
+  bool keptCount = std::abs(reading + offset - value) <= keepTolerance;
   if (!keptCount) offset = value - reading;
   value = reading + offset;
   lastMotor = motorDeg;
   isKnown = true;
   out = false;
-  const char* how = !estimating ? "kept its old zero (nothing to check it against), at"
-                    : keptCount ? "kept its count, at"
-                                : "restored to";
+  const char* how = keptCount    ? "kept its count, at"
+                    : estimating ? "restored from its motor to"
+                                 : "carried on from its last value,";
   telemetry.event("%s back after %d ms - %s %.0f", name, outMs, how, value.load());
 }
 

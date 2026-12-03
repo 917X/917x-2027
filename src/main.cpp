@@ -230,9 +230,9 @@ void autonomous() {
   // RUN_AUTON(test_autoclose);
   // RUN_AUTON(sawpKinda);
   // sawpKinda();
-  // RUN_AUTON(skillz);
+  RUN_AUTON(skillz);
   // wall_auto();
-  RUN_AUTON(wall_to_ground_auto);
+  // RUN_AUTON(wall_to_ground_auto);
   // RUN_AUTON(five_pin_four_stack);
   // RUN_AUTON(four_pin_three_stack);
 
@@ -325,7 +325,7 @@ void ez_template_extras() {
 void opcontrol() {
   chassis.drive_brake_set(pros::E_MOTOR_BRAKE_COAST);
   open_claw_on_disable = false;  // only the disable right after wall_to_ground_auto() opens the claw
-  lift.pivotSpeed = 127;  // autons drop it to 60 for some moves - an auton cut off there would leave driver's arm slow
+  lift.pivotSpeed = 127;         // autons drop it to 60 for some moves - an auton cut off there would leave driver's arm slow
 
   // Don't reset lift.isBackMode here - opcontrol restarts after every disable / enable, and the
   // lift would drive itself from back LEVEL_2-3 to the front.  The level buttons set the side.
