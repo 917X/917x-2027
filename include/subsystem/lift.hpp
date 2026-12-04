@@ -129,7 +129,7 @@ class Lift {
 
   int pivotSpeed = 127;               // max power moving to an angle - both kPs below share it
   double pivotKP = 0.4;               // everything except back scoring - power per degree of error  (PLACEHOLDER)
-  double pivotLoadedKP = 1.4;         // back scoring (back LEVEL_2-5), since the arm carries the pin over to the back  (PLACEHOLDER)
+  double pivotLoadedKP = 0.6;         // back scoring (back LEVEL_2-5), since the arm carries the pin over to the back  (PLACEHOLDER)
   int matchloadPushPower = 40;        // MATCHLOADING - raw power swinging the arm to FRONT_ANGLE and pushing it into the hardstop  (PLACEHOLDER)
   int matchloadSwingPower = 127;      // driver's A (matchloadDriver()) swings at this, then pushes at matchloadPushPower once it lands
   bool driverSwing = false;           // this MATCHLOADING came from matchloadDriver() - set() clears it
@@ -213,7 +213,7 @@ class Lift {
                                      // is at the level.  claw_autoclose also raises the arm here after it grabs a matchload
   double FRONT_LEVEL_ANGLE = 262;    // front LEVEL_1-3 - the arm holds this once the lift is at the level
   double PRESCORING_ANGLE = 135;
-  double BACK_ANGLE = 128;
+  double BACK_ANGLE = 134;
   double LOADING_ANGLE = -5;
 
   // The arm never drives past these

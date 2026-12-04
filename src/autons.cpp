@@ -2197,7 +2197,7 @@ void four_pin_three_stack() {
   // chassis.pid_wait_quick();
   telemetry.step("drive to first goal");
   chassis.pid_odom_drive_exit_condition_set(50_ms, 1.5_in, 100_ms, 5_in, 150_ms, 150_ms);
-  chassis.pid_odom_ptp_set({{0, -51.3}, fwd, 100, 70}, false);
+  chassis.pid_odom_ptp_set({{0, -51.7}, fwd, 100, 70}, false);
   chassis.pid_wait_quick_chain(5);
   chassis.pid_odom_drive_exit_condition_set(50_ms, 1.5_in, 100_ms, 5_in, 250_ms, 500_ms);
   chassis.pid_drive_set(13.5, 95, false, true, 90);
@@ -2214,7 +2214,7 @@ void four_pin_three_stack() {
   lift.pivotSpeed = 127;
 
   // first wall pin
-  chassis.pid_odom_ptp_set({{2, -51.7}, rev, 100}, false);
+  chassis.pid_odom_ptp_set({{2, -51.3}, rev, 100}, false);
   lift.setHeight(0);
   lift.setPivot(276);
   chassis.pid_wait();
@@ -2222,7 +2222,7 @@ void four_pin_three_stack() {
   // Chain constant 8, not the default 3.  It still exits at 130, it just doesn't crawl the last 10 deg (0.24 s in
   // run 173).  The PTP after it aims itself at the point either way
   chassis.pid_wait_quick_chain(8);
-  chassis.pid_odom_ptp_set({{22., -63}, fwd, 50}, false, 15, 30);
+  chassis.pid_odom_ptp_set({{22.7, -63}, fwd, 50}, false, 15, 30);
   // Safe run: pid_wait(), not wait_for_ptp_stall() as in five_pin_four_stack().  That helper has not been run on
   // the robot yet.  Costs up to 0.35 s when the wall stops the robot short (runs 203, 204, 206, 210 and 213)
   chassis.pid_wait();
@@ -2255,13 +2255,13 @@ void four_pin_three_stack() {
   chassis.pid_wait_quick_chain(5);
 
   // FIRST GROUNDPIN
-  lift.set(Lift::FLOORPIN);
-  chassis.pid_turn_set({47.7, -50.6}, fwd, 100, false);
+  lift.set(Lift::MATCHLOADING);
+  chassis.pid_turn_set({50.5, -50.6}, fwd, 100, false);
 
-  chassis.pid_wait_quick_chain(8);
+  chassis.pid_wait();
   // FLOORPIN after the grab, not LEVEL_1: the pin rides low through the turn so it is less likely to fly out
   claw_autoclose(4000, Lift::LEVEL_2);
-  chassis.pid_odom_ptp_set({{48, -50.6}, fwd, 70}, false, 15, 30);
+  chassis.pid_odom_ptp_set({{50.5, -50.6}, fwd, 60}, false, 15, 30);
   // The claw grabs 11-12 in before the point, then the 30 cap held the robot at a crawl for the rest (0.64-0.71 s,
   // runs 165-172).  Once the pin is in, same move again without the cap
   if (wait_for_grab({48, -51})) chassis.pid_odom_ptp_set({{48, -51}, fwd, 70}, false);
@@ -2269,19 +2269,20 @@ void four_pin_three_stack() {
   lift.setHeight(2950);
 
   // score first GROUNDPIN
-  chassis.pid_turn_set({24, -48.5}, fwd, 90, false);
+  chassis.pid_turn_set({24, -50}, fwd, 90, false);
   chassis.pid_wait_quick_chain(7);
   // Was set before the turn.  From FLOORPIN the lift has about half as far to go, and the drive takes 0.6 s to reach
   // the goal
-  lift.setHeight(2900);
-  pros::delay(500);
-  lift.setPivot(260);
+  lift.set(Lift::LEVEL_2);
+  // lift.setHeight(2900);
+  // pros::delay(500);
+  // lift.setPivot(260);
   chassis.pid_drive_set(22, 80, false);
   // The goal stops the robot 12.6-13.1 in in.  pid_wait_until(13) never fired in run 173 because the right side only
   // got 12.6 in, so the claw opened 0.5 s after the hit
   wait_for_goal_contact();
   lift.score();
-  pros::delay(700);
+  pros::delay(1300);
 
   // final pin
 
