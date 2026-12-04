@@ -23,6 +23,7 @@ void odom_boomerang_example();
 void odom_boomerang_injected_pure_pursuit_example();
 void measure_offsets();
 void test_autoclose();
+void claw_speed_test();  // drives at a pin at different speeds, closing at the real close distance and later - see autons.cpp
 void matchload_skillz(bool back = true, int goal = 1, int level = 3);
 void skillz();
 void skills_first_three_pins_driver();  // driver's UP + X: skillz() from the start through scoring the third pin, before the matchloads

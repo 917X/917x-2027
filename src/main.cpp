@@ -228,13 +228,15 @@ void autonomous() {
   // RUN_AUTON(skillz);
   // RUN_AUTON(turn_example);
   // RUN_AUTON(test_autoclose);
+  // RUN_AUTON(claw_speed_test);  // claw close distance vs speed - setup in autons.cpp, then tools/claw_fit.py
   // RUN_AUTON(sawpKinda);
   // sawpKinda();
-  RUN_AUTON(skillz);
+  // RUN_AUTON(skillz);
   // wall_auto();
   // RUN_AUTON(wall_to_ground_auto);
   // RUN_AUTON(five_pin_four_stack);
   // RUN_AUTON(four_pin_three_stack);
+  RUN_AUTON(claw_speed_test);
 
   telemetry.autonEnd();  // the field cuts the auton off before this in a match - the log notices that too
 }

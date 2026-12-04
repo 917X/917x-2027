@@ -1,6 +1,11 @@
+#include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <functional>
+#include <string>
+#include <vector>
 
 #include "EZ-Template/util.hpp"
 #include "config.hpp"
@@ -410,18 +415,68 @@ void measure_offsets() {
 ///
 // All versions return right away and wait in a background task, so drive motions,
 // the lift and anything else in the auton keep running while the claw waits.
-// The claw closes as soon as clawDistance reads under CLAW_GRAB_MM.  If that never
-// happens, the fallback closes it anyway:
+// The claw closes as soon as clawDistance reads under the grab distance, which grows with how fast
+// the robot is driving forward (see ClawTrigger).  If that never happens, the fallback closes it anyway:
 //   claw_autoclose(800);                   -> after 800 ms
 //   claw_autoclose({24, -24}, 15000);      -> once the robot is within 1 in of (24, -24), or after 15 s
 //   claw_autoclose({24, -24}, 15000, 2);   -> same, but within 2 in
 //   claw_autoclose(5000, Lift::LEVEL_1);   -> after 5 s, and the lift goes to LEVEL_1 once it's closed
 // Every version opens the claw first, so it's ready to take the next pin.
 // Calling any of them again cancels whatever close was still waiting.
-const int CLAW_GRAB_MM = 60;
+// The pin keeps coming at the claw while the sensor catches up and the piston shuts, so the faster the robot drives
+// in, the further out the claw has to start closing.  Closes under CLAW_GRAB_MM + (how far the robot drives in
+// CLAW_LEAD_S).
+//
+// Measured with claw_speed_test() (runs 338-345, 19 trials at 8-46 in/s - tools/claw_fit.py).  A pin either reaches
+// the back of the claw (16-18 mm) before the jaws clamp - a good hold - or gets clamped by the tips (40+ mm) and often
+// knocked over.  Nothing in between, so what matters is the close distance where good turns into early.  That's a
+// straight line, 55 mm + 2.54 mm per in/s (within 6 mm at ~10, 30, 36 and 46 in/s).  This sits 15 mm under it, since the
+// sensor only sends a new reading every 20-40 ms:
+//   stopped -> 40 mm   10 in/s -> 65 mm   20 in/s -> 90 mm   30 in/s -> 116 mm   40 in/s -> 141 mm   46 in/s -> 156 mm
+// The squared curve before (65 mm + 0.1 mm per (in/s)^2) closed at 155 mm at 30 in/s and 225 at 40 - over the line,
+// which is the early closes and knocked pins.  Earlier tries by feel, for the record: 60 mm + 70 ms (late), 70 + 80,
+// 65 + 130.  Grabs happen at 13-26 in/s in autons (p10-p90 over runs 1-330), 0-28 in driver.
+// Closing later than the line never failed in the test (the pin hits the back and still gets held) - if pins get pushed
+// over before the claw shuts, it is too late: raise CLAW_GRAB_MM.  Clamped by the tips (early) -> lower it, or lower
+// CLAW_LEAD_S if that only happens at speed.  More trials:
+// RUN_AUTON(claw_speed_test), then python3 tools/claw_fit.py.  The CLAW log line has the speed and distance of every grab
+const int CLAW_GRAB_MM = 40;
+const double CLAW_LEAD_S = 0.100;
+// With nothing close, the sensor reads 330-400 mm at the MATCHLOADING height (claw_speed_test trials 0, 3 and 4 drove
+// 20+ in seeing that) - probably the floor.  The old squared curve went over it past ~51 in/s and closed on nothing, as
+// trials 3 and 4 did at 54 in/s.  The line above only gets here at 94 in/s, faster than the drive goes - this stays in
+// case CLAW_LEAD_S gets raised
+const int CLAW_MAX_GRAB_MM = 280;
 static std::atomic<int> claw_close_id{0};  // bumped every call so an older wait gives up
 
-static bool claw_sees_object() { return clawDistance.get() < CLAW_GRAB_MM; }
+// One per autoclose wait, checked every 10 ms loop.  Speed comes from the drive encoders over the last 50 ms (the
+// average of both sides, so turning in place counts as stopped).  Backing up counts as stopped too
+struct ClawTrigger {
+  static const int SAMPLES = 6;  // 50 ms apart at the 10 ms loop
+  double drive_in[SAMPLES];
+  uint32_t time_ms[SAMPLES];
+  int count = 0;
+  double speed_in_s = 0;
+  int grab_mm = CLAW_GRAB_MM;
+  int seen_mm = 0;  // the last clawDistance reading
+
+  bool sees_pin() {
+    uint32_t now = pros::millis();
+    double drive = (chassis.drive_sensor_left() + chassis.drive_sensor_right()) / 2.0;
+    drive_in[count % SAMPLES] = drive;
+    time_ms[count % SAMPLES] = now;
+    count++;
+    int oldest = count < SAMPLES ? 0 : count % SAMPLES;
+    double dt = (now - time_ms[oldest]) / 1000.0;
+    speed_in_s = dt > 0 ? (drive - drive_in[oldest]) / dt : 0;
+    // Faster than the drive can go (450 rpm on 2.75 in wheels is 65 in/s) is a bad read from an unplugged motor -
+    // without this the grab distance blows past the 9999 the sensor reads with nothing there and the claw snaps shut
+    if (!std::isfinite(speed_in_s) || speed_in_s > 70) speed_in_s = 0;
+    grab_mm = std::min(CLAW_MAX_GRAB_MM, CLAW_GRAB_MM + static_cast<int>(std::max(0.0, speed_in_s) * 25.4 * CLAW_LEAD_S));
+    seen_mm = clawDistance.get();
+    return seen_mm < grab_mm;
+  }
+};
 
 // Fallback is a timeout in milliseconds (in driver mode, lift_pivot_after is true and timeout leaves the claw open)
 void claw_autoclose(int timeout_ms, bool lift_pivot_after) {
@@ -429,14 +484,16 @@ void claw_autoclose(int timeout_ms, bool lift_pivot_after) {
   claw.set(true);  // true is open
   pros::Task([id, timeout_ms, lift_pivot_after]() {
     uint32_t start = pros::millis();
+    ClawTrigger trigger;
     while (id == claw_close_id) {
-      if (claw_sees_object()) {
+      if (trigger.sees_pin()) {
         claw.set(false);  // false is closed
-        telemetry.log("CLAW", "autoclose grabbed after %lu ms", (unsigned long)(pros::millis() - start));
+        telemetry.log("CLAW", "autoclose grabbed after %lu ms - %.0f in/s, under %d mm", (unsigned long)(pros::millis() - start),
+                      trigger.speed_in_s, trigger.grab_mm);
         if (lift_pivot_after) {
           pros::delay(100);  // give the claw a moment to grip before raising the arm
           if (id == claw_close_id && lift.state == Lift::MATCHLOADING) {
-            lift.setPivot(lift.FRONT_SCORING_ANGLE);  // lift it just out of the loader - L1 then goes straight up from here
+            lift.setPivot(lift.AUTOSCORE_LIFT);  // lift it just out of the loader - L1 then goes straight up from here
           }
         }
         return;
@@ -469,13 +526,15 @@ void claw_autoclose(int timeout_ms, Lift::LiftState lift_state_after, bool close
   Lift::LiftState waiting_state = lift.state;
   pros::Task([id, timeout_ms, lift_state_after, close_on_timeout, waiting_state]() {
     uint32_t start = pros::millis();
+    ClawTrigger trigger;
     while (id == claw_close_id) {
       bool timed_out = pros::millis() - start >= (uint32_t)timeout_ms;
-      bool sees = claw_sees_object();
+      bool sees = trigger.sees_pin();
       if (sees || (timed_out && close_on_timeout)) {
         claw.set(false);  // false is closed
         if (sees)
-          telemetry.log("CLAW", "autoclose grabbed after %lu ms - lift to %s", (unsigned long)(pros::millis() - start),
+          telemetry.log("CLAW", "autoclose grabbed after %lu ms - %.0f in/s, under %d mm - lift to %s",
+                        (unsigned long)(pros::millis() - start), trigger.speed_in_s, trigger.grab_mm,
                         Lift::stateName(lift_state_after));
         else if (telemetry.autonRunning())
           telemetry.alert("claw autoclose timed out after %d ms - closed anyway, lift to %s", timeout_ms,
@@ -507,8 +566,9 @@ void claw_autoclose(ez::pose target, int timeout_ms, double tolerance_in) {
   claw.set(true);  // true is open
   pros::Task([id, target, tolerance_in, timeout_ms]() {
     uint32_t start = pros::millis();
+    ClawTrigger trigger;
     while (id == claw_close_id) {
-      if (claw_sees_object() ||
+      if (trigger.sees_pin() ||
           util::distance_to_point(target, chassis.odom_pose_get()) <= tolerance_in ||
           pros::millis() - start >= (uint32_t)timeout_ms) {
         claw.set(false);  // false is closed
@@ -526,10 +586,12 @@ void claw_autoclose_matchloading(int timeout_ms, bool lift_pivot_after) {
   claw.set(true);  // true is open
   pros::Task([id, timeout_ms, lift_pivot_after]() {
     uint32_t start = pros::millis();
+    ClawTrigger trigger;
     while (id == claw_close_id) {
-      if (claw_sees_object()) {
+      if (trigger.sees_pin()) {
         claw.set(false);  // false is closed
-        telemetry.log("CLAW", "autoclose grabbed after %lu ms", (unsigned long)(pros::millis() - start));
+        telemetry.log("CLAW", "autoclose grabbed after %lu ms - %.0f in/s, under %d mm", (unsigned long)(pros::millis() - start),
+                      trigger.speed_in_s, trigger.grab_mm);
         if (lift_pivot_after) {
           pros::delay(100);  // give the claw a moment to grip before raising the arm
           if (id == claw_close_id && lift.state == Lift::MATCHLOADING) {
@@ -659,6 +721,210 @@ void test_autoclose() {
 }
 
 // ---------------------------------------------------------------------------
+// Claw speed test - RUN_AUTON(claw_speed_test) in main.cpp.  Checks the real close distance (ClawTrigger: CLAW_GRAB_MM +
+// CLAW_LEAD_S) at different speeds, and how much later than it the claw can close before pins get pushed over -
+// tools/claw_fit.py reads the results.
+//
+// Setup: a pin standing on the tiles CLAW_TEST_RUN_UP_IN in front of the claw, the robot pointed straight at it, and
+// room to drive a foot past it.  Each trial drives at the pin at one speed with the real close distance moved by one
+// offset, and keeps driving at that speed through the grab - so where the pin ends up in the claw comes from how fast
+// the claw shut, not from where the drive happened to stop.  It stops CLAW_TEST_GRIP_MS after closing, drags the pin
+// back to where it stood, lets go and backs up for the next.
+// A trial that doesn't end up holding the pin (knocked it, or never saw it) backs up to where it started and stops the
+// test - stand the pin back up where it was and run it again.  The trial list carries on from where the file left off.
+//
+// Added to on every run, never cleared - copy them into logs/ with the run files:
+//   /usd/claw_profile.csv        one line per trial: speed, offset, close distance, the reading it closed at, and
+//                                held_mm - where the pin sat in the claw once gripped (the back reads 16-18 mm)
+//   /usd/claw_profile_trace.csv  every 10 ms of every trial, ms counted from the close.  claw_fit.py uses it to tell a
+//                                pin knocked by closing late (it reached the back first) from one knocked by the tips
+// claw_speed.csv and claw_trace.csv are from the version before, which closed on a curve of its own to find the line
+// the real close distance comes from (runs 338-345).  Keep them - claw_fit.py reads both sets
+// ---------------------------------------------------------------------------
+const double CLAW_TEST_RUN_UP_IN = 30;  // claw to pin at the start of each trial
+// Each drive aims this far past the pin, so it's still at speed when the claw grips.  Aiming 4 in past (trials 0-4), the
+// drive was already slowing for its target at the pin, and where it stopped decided where the pin sat
+const double CLAW_TEST_PAST_IN = 12;
+const int CLAW_TEST_GRIP_MS = 250;  // after closing, keep driving this long, then stop.  Trial 2's jaws were shut by 180
+// EZ drive speeds.  Trials 0-4 reached ~0.6 in/s per unit: 25 -> 13 in/s, 45 -> 27, 70 -> 43, and 100 or 127 only 54
+// in 30 in of run-up.  Autons grab at 13-26 in/s (42 at most).  These reached ~9, 18, 29, 36 and 46 in runs 338-345
+const int CLAW_TEST_SPEEDS[] = {20, 35, 50, 60, 75};
+// Added to the real close distance, one pass of every speed each.  0 is the profile as it is, twice.  The negatives
+// close later: the early side is measured (15 mm over 0 is where tips start clamping), the late side isn't - every
+// late close in runs 338-345 still held.  -40 at the slowest speed closes around 22 mm, right at the claw's back
+const int CLAW_TEST_OFFSETS_MM[] = {0, -20, 0, -40};
+// Letting go: slow for the first few inches.  Backing straight off at 70 (trial 2, run 338) caught the pin in the open
+// jaws and knocked it over, and the next trial drove into it lying down
+const double CLAW_TEST_BACK_OFF_IN = 4;
+const int CLAW_TEST_BACK_OFF_SPEED = 30;
+// A reading is this old by the time it arrives - the sensor sent a new one every 40 ms in run 338.  Without allowing for
+// it, the pin's spot came out ahead of where it stood, so it got dragged back short and crept 2-3 in a trial
+const double CLAW_TEST_SENSOR_LAG_S = 0.04;
+const int CLAW_TEST_NO_PIN_MS = 6000;  // never closed in this long -> no pin.  Speed 20 takes ~4 s to get there
+
+struct ClawTestSample {
+  uint32_t ms;
+  int claw_mm;
+  double robot_in_s;
+  double travel_in;  // drive travel since the trial started
+  bool closed;
+};
+
+static double drive_travel_in() { return (chassis.drive_sensor_left() + chassis.drive_sensor_right()) / 2.0; }
+
+// Lines in claw_profile.csv after the header - where the trial list picks up
+static int claw_test_trials_done() {
+  FILE* f = fopen("/usd/claw_profile.csv", "r");
+  if (f == nullptr) return 0;
+  int lines = 0;
+  for (int c = fgetc(f); c != EOF; c = fgetc(f))
+    if (c == '\n') lines++;
+  fclose(f);
+  return std::max(0, lines - 1);
+}
+
+static bool claw_test_append(const char* path, const char* header, const std::string& lines) {
+  bool is_new = true;
+  if (FILE* existing = fopen(path, "r")) {
+    is_new = false;
+    fclose(existing);
+  }
+  FILE* f = fopen(path, "a");
+  if (f == nullptr) return false;
+  if (is_new) fputs(header, f);
+  fwrite(lines.data(), 1, lines.size(), f);
+  fclose(f);
+  return true;
+}
+
+// Open the claw, ease off the pin, then back to home_in (drive travel where the test started), 30 in from where the pin
+// stands - so the robot doesn't creep down the field from trial to trial
+static void claw_test_back_off(double home_in) {
+  claw.set(true);  // true is open
+  pros::delay(400);
+  chassis.pid_drive_set(-CLAW_TEST_BACK_OFF_IN, CLAW_TEST_BACK_OFF_SPEED, false);
+  chassis.pid_wait();
+  chassis.pid_drive_set(-(drive_travel_in() - home_in), 70, false);
+  chassis.pid_wait();
+}
+
+// One trial.  False when it ended without the pin in the claw, which stops the test
+static bool claw_test_trial(int trial, int speed, int offset_mm, double home_in) {
+  std::vector<ClawTestSample> trace;
+  trace.reserve(CLAW_TEST_NO_PIN_MS / 10 + 50);
+  ClawTrigger trigger;
+  double start_in = drive_travel_in();
+  uint32_t start_ms = pros::millis();
+  uint32_t close_ms = 0;
+  int close_under_mm = 0, closed_at_mm = 0;
+  double close_in_s = 0;
+
+  claw.set(true);  // true is open
+  chassis.pid_drive_set(CLAW_TEST_RUN_UP_IN + CLAW_TEST_PAST_IN, speed, false);
+  while (true) {
+    uint32_t now = pros::millis();
+    trigger.sees_pin();
+    int test_grab_mm = std::min(CLAW_MAX_GRAB_MM, trigger.grab_mm + offset_mm);
+    if (close_ms == 0 && trigger.seen_mm < test_grab_mm) {
+      claw.set(false);  // false is closed
+      close_ms = now;
+      close_under_mm = test_grab_mm;
+      closed_at_mm = trigger.seen_mm;
+      close_in_s = trigger.speed_in_s;
+    }
+    trace.push_back({now, trigger.seen_mm, trigger.speed_in_s, drive_travel_in() - start_in, close_ms != 0});
+    if (close_ms != 0 && now - close_ms >= (uint32_t)CLAW_TEST_GRIP_MS && chassis.drive_mode_get() != ez::DISABLE)
+      chassis.drive_mode_set(ez::DISABLE);  // stops the motors - the auton's HOLD brake does the rest
+    // 400 ms after closing keeps the robot braking and the pin settling in the trace
+    if (close_ms != 0 ? now - close_ms >= 400 : now - start_ms >= (uint32_t)CLAW_TEST_NO_PIN_MS) break;
+    pros::delay(10);
+  }
+  if (close_ms == 0) chassis.pid_wait();
+  pros::delay(200);  // stopped before reading where the pin sits
+
+  // Where the pin sits now, stopped: the median of 10 readings, so one bad read doesn't decide it
+  std::vector<int> reads;
+  for (int i = 0; i < 10; i++) {
+    reads.push_back(clawDistance.get());
+    pros::delay(10);
+  }
+  std::nth_element(reads.begin(), reads.begin() + 5, reads.end());
+  int held_mm = reads[5];
+  const char* result = close_ms == 0 ? "no_pin" : held_mm < telemetry.limits.clawHoldMm ? "held" : "lost";
+
+  char line[160];
+  snprintf(line, sizeof(line), "%d,%d,%d,%d,%d,%d,%.1f,%d,%s,%d\n", telemetry.run, trial, speed, offset_mm,
+           close_under_mm, closed_at_mm, close_in_s, held_mm, result, pros::battery::get_voltage());
+  bool saved = claw_test_append("/usd/claw_profile.csv",
+                                "run,trial,speed_cmd,offset_mm,close_under_mm,closed_at_mm,robot_in_s,held_mm,result,batt_mv\n",
+                                line);
+  std::string trace_lines;
+  uint32_t zero_ms = close_ms != 0 ? close_ms : start_ms;
+  for (const ClawTestSample& s : trace) {
+    snprintf(line, sizeof(line), "%d,%d,%d,%d,%.1f,%.2f,%d\n", telemetry.run, trial,
+             static_cast<int>(s.ms) - static_cast<int>(zero_ms), s.claw_mm, s.robot_in_s, s.travel_in, s.closed ? 1 : 0);
+    trace_lines += line;
+  }
+  saved = claw_test_append("/usd/claw_profile_trace.csv", "run,trial,ms,claw_mm,robot_in_s,travel_in,closed\n", trace_lines) &&
+          saved;
+  telemetry.log("CLAW", "speed test trial %d: speed %d, %+d mm - closed under %d at %d mm, %.0f in/s, held %d mm (%s)",
+                trial, speed, offset_mm, close_under_mm, closed_at_mm, close_in_s, held_mm, result);
+  bool held = std::strcmp(result, "held") == 0;
+  if (!saved || !held) {
+    claw_test_back_off(home_in);  // only the pin needs putting back - 30 in ahead, where it stood
+    if (!saved)
+      telemetry.alert("claw test: couldn't write to the SD card");
+    else
+      telemetry.alert("claw test trial %d: %s - stand the pin back up and rerun", trial, result);
+    return false;
+  }
+
+  // The pin stood at drive travel + reading, from where the robot was when the reading was taken.  Its spot from the
+  // last readings before the close, under 400 mm where the sensor is steady.  Drag it back there so it doesn't creep
+  std::vector<double> pin_at_in;
+  for (const ClawTestSample& s : trace)
+    if (!s.closed && s.claw_mm < 400)
+      pin_at_in.push_back(s.travel_in - s.robot_in_s * CLAW_TEST_SENSOR_LAG_S + s.claw_mm / 25.4);
+  double drag_in = 0;
+  if (!pin_at_in.empty()) {
+    std::vector<double> last(pin_at_in.end() - std::min<size_t>(pin_at_in.size(), 5), pin_at_in.end());
+    std::nth_element(last.begin(), last.begin() + last.size() / 2, last.end());
+    drag_in = (drive_travel_in() - start_in + held_mm / 25.4) - last[last.size() / 2];
+  }
+  if (drag_in > 0.5) {
+    chassis.pid_drive_set(-drag_in, 50, false);
+    chassis.pid_wait();
+  }
+  claw_test_back_off(home_in);
+  pros::delay(500);
+  return true;
+}
+
+void claw_speed_test() {
+  const int n_speeds = sizeof(CLAW_TEST_SPEEDS) / sizeof(CLAW_TEST_SPEEDS[0]);
+  const int n_offsets = sizeof(CLAW_TEST_OFFSETS_MM) / sizeof(CLAW_TEST_OFFSETS_MM[0]);
+  if (telemetry.run < 0) {
+    telemetry.alert("claw test: no SD card");
+    return;
+  }
+  lift.set(Lift::MATCHLOADING);  // the height autons pick pins up at
+  claw.set(true);
+  lift.waitUntilCompletion(2000, true);
+
+  // Every speed at one offset before the next offset, so a run that stops early still covers the speeds
+  double home_in = drive_travel_in();
+  int first = claw_test_trials_done();
+  for (int trial = first; trial < first + n_speeds * n_offsets; trial++) {
+    int speed = CLAW_TEST_SPEEDS[trial % n_speeds];
+    int offset_mm = CLAW_TEST_OFFSETS_MM[(trial / n_speeds) % n_offsets];
+    char step[48];
+    snprintf(step, sizeof(step), "claw test %d: speed %d, %+d mm", trial, speed, offset_mm);
+    telemetry.step(step);
+    if (!claw_test_trial(trial, speed, offset_mm, home_in)) return;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Skills speed knobs.  Each one replaces a fixed wait or a slow drive that the run logs (runs 70-113) showed
 // the robot sitting through.  If something gets less consistent, put that one knob back toward the old
 // value in its comment - they're independent.
@@ -687,6 +953,9 @@ const double SKILLS_LOADER_CONTACT_Y = -58.6;        // odom y once the claw has
                                                      // before it.  If the back-out ends short of / past its spot every cycle, move this
 const int SKILLS_STOPPED_RPM = 5;                    // backing into a goal: both drive sides under this...
 const int SKILLS_STOPPED_MS = 60;                    // ...for this long counts as stopped against it.  Old: EZ's exit conditions
+const int SKILLS_SPINNER_DWELL_MS = 250;             // park: stopped against the spinner wall -> back off.  Before, it also sat
+                                                     // through EZ's exits (~0.2-0.4 s) first - if the toggle doesn't flip all the
+                                                     // way now, raise this
 const int SKILLS_SCORE_DROP_SPEED = 90;              // lift.scoreDropSpeed during skills (sawpKinda uses 90 too).  Old: 50
 const int SKILLS_FRONT_FAST_SPEED = 70;              // driving at the front of goal 2...  Old: 40 the whole way
 const double SKILLS_FRONT_SLOW_IN = 8;               // ...then 40 once it's this close to where it sets the pin
@@ -749,13 +1018,9 @@ static void skills_grab_matchload(double loader_x, ez::pose out, const std::func
   chassis.pid_wait();
 }
 
-// Backs into a goal: SKILLS_GOAL_FAST_SPEED most of the way, then 50 for the last SKILLS_GOAL_SLOW_IN.  inches is negative.
-// Returns once the robot has stopped against the goal (both sides under SKILLS_STOPPED_RPM for SKILLS_STOPPED_MS).
-// EZ's exit conditions took another ~0.2-0.4 s to notice - the drive PID keeps pushing into the goal either way
-static void skills_back_into_goal(double inches, int fast_speed = SKILLS_GOAL_FAST_SPEED) {
-  chassis.pid_drive_set(inches, fast_speed, false);
-  chassis.pid_wait_until(inches + SKILLS_GOAL_SLOW_IN);
-  chassis.pid_speed_max_set(50);
+// Returns once a drive has stopped against something (both sides under SKILLS_STOPPED_RPM for SKILLS_STOPPED_MS).
+// EZ's exit conditions took another ~0.2-0.4 s to notice - the drive PID keeps pushing into it either way
+static void skills_wait_stopped() {
   int still_ms = 0;
   wait_for([&] {
     bool stopped = std::abs(chassis.drive_velocity_left()) < SKILLS_STOPPED_RPM &&
@@ -763,7 +1028,16 @@ static void skills_back_into_goal(double inches, int fast_speed = SKILLS_GOAL_FA
     still_ms = stopped ? still_ms + 10 : 0;
     return still_ms >= SKILLS_STOPPED_MS;
   },
-           500);  // never longer than EZ's old exit - pushing into a goal can jitter over SKILLS_STOPPED_RPM
+           500);  // never longer than EZ's old exit - pushing into a wall can jitter over SKILLS_STOPPED_RPM
+}
+
+// Backs into a goal: SKILLS_GOAL_FAST_SPEED most of the way, then 50 for the last SKILLS_GOAL_SLOW_IN.  inches is negative.
+// Returns once the robot has stopped against the goal
+static void skills_back_into_goal(double inches, int fast_speed = SKILLS_GOAL_FAST_SPEED) {
+  chassis.pid_drive_set(inches, fast_speed, false);
+  chassis.pid_wait_until(inches + SKILLS_GOAL_SLOW_IN);
+  chassis.pid_speed_max_set(50);
+  skills_wait_stopped();
 }
 
 // Straight pid_drive_set forward to (x, y), in place of a point-to-point: the distance and heading come from odom
@@ -963,7 +1237,7 @@ static void skills_first_three_pins() {
   chassis.odom_pose_set({-0.5, -65, 180});
   telemetry.step("toggle");
   toggleMotor.move(127);
-  pros::delay(600);
+  pros::delay(550);
   toggleMotor.move(0);
 
   telemetry.step("swing");
@@ -1002,12 +1276,12 @@ static void skills_first_three_pins() {
   chassis.pid_wait();
 
   telemetry.step("get pin (23, -31.5)");
-  chassis.pid_turn_set({23, -31.5}, fwd, 127);  // 18.5
+  chassis.pid_turn_set({24, -31.5}, fwd, 127);  // 18.5
   // quick_chain, not pid_wait: the point-to-point below steers to the pin anyway.  The robot slides ~4 in during
   // this turn, so the turn's target moves and it used to sit ~8 deg off waiting on the exit (runs 117-121)
   chassis.pid_wait_quick_chain();
   claw_autoclose(7000, Lift::LEVEL_1);
-  chassis.pid_odom_ptp_set({{23, -31.5}, fwd, 70}, false, 13, 30);
+  chassis.pid_odom_ptp_set({{24, -31.5}, fwd, 70}, false, 13, 30);
   chassis.pid_wait();
   // Was a flat 750 ms.  The claw has almost always closed before the drive ends (autoclose sends the lift up), so turn
   // once it's had a moment to grip.  No pin yet: waits up to the old 750 ms for it
@@ -1029,10 +1303,10 @@ static void skills_first_three_pins() {
   claw.set(true);
 
   telemetry.step("get pin (47.8, -46)");
-  chassis.pid_turn_set({48.1, -48.5}, fwd, 127);
+  chassis.pid_turn_set({48.5, -48.5}, fwd, 127);
   chassis.pid_wait_quick_chain();  // same as the turn to the first pin
   claw_autoclose(7000, Lift::LEVEL_2);
-  chassis.pid_odom_ptp_set({{48.1, -48.5}, fwd, 70}, false, 14, 30);
+  chassis.pid_odom_ptp_set({{48.5, -48.5}, fwd, 70}, false, 14, 30);
   chassis.pid_wait();
   bool had_pin2 = claw_closed();  // autoclose usually closed it during the drive - then there's nothing to wait for
   claw.set(false);
@@ -1130,16 +1404,17 @@ void skillz() {
   telemetry.step("park");
   chassis.pid_drive_set(13, 127, false);
   chassis.pid_wait_quick_chain();
-  chassis.pid_odom_ptp_set({{68, 0}, rev, 127}, false);  // high x to swing wide past goal 2 on the way to the roller
+  chassis.pid_odom_ptp_set({{68, 10}, rev, 127}, false);  // high x to swing wide past goal 2 on the way to the roller
   chassis.pid_wait_quick_chain();
   chassis.pid_turn_set(90, 127);
   // Chain 10 deg, not the default 3: the drive below holds heading 90, so it finishes the turn on the way in
   chassis.pid_wait_quick_chain(10);
   // Spinner on from the turn until the back-off starts.  It was a 2000 ms task, so it kept spinning ~1 s into the back-off
   toggleMotor.move(127);
-  chassis.pid_drive_set(6, 127, false);  // press firmly into the spinner wall
-  chassis.pid_wait_quick_chain();        // the drive keeps pushing into the wall through the delay
-  pros::delay(250);                      // on the spinner before backing off to park.  Was 500
+  chassis.pid_drive_set(2, 127, false);  // press firmly into the spinner wall
+  // The wall stops it short of 6 in, so pid_wait_quick_chain() would sit through EZ's stall exits before the dwell
+  skills_wait_stopped();
+  pros::delay(SKILLS_SPINNER_DWELL_MS);  // the drive keeps pushing into the wall through the dwell
   toggleMotor.move(0);
   chassis.pid_drive_set(-52, 127, false);
   chassis.pid_wait_quick();
