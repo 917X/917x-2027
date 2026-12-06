@@ -35,5 +35,8 @@ extern bool open_claw_on_disable;
 void wall_auto();
 void five_pin_four_stack();
 void four_pin_three_stack();
+void farside_one_pin();
+void farside_wallpin();
+void three_pin_on_two_goal();
 
 // void driver_side_three_pin();

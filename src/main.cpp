@@ -182,6 +182,7 @@ void disabled() {
     claw.set(true);  // true is open
     telemetry.log("CLAW", "opened 400 ms after disable (wall_to_ground_auto)");
   }
+  claw.set(true);
 }
 
 /**
@@ -231,11 +232,14 @@ void autonomous() {
   // RUN_AUTON(claw_speed_test);  // claw close distance vs speed - setup in autons.cpp, then tools/claw_fit.py
   // RUN_AUTON(sawpKinda);
   // sawpKinda();
-  RUN_AUTON(skillz);
+  RUN_AUTON(skillz); 
   // wall_auto();
   // RUN_AUTON(wall_to_ground_auto);
   // RUN_AUTON(five_pin_four_stack);
   // RUN_AUTON(four_pin_three_stack);
+  // RUN_AUTON(farside_one_pin);
+  // RUN_AUTON(farside_wallpin);
+  // RUN_AUTON(three_pin_on_two_goal);
 
   telemetry.autonEnd();  // the field cuts the auton off before this in a match - the log notices that too
 }

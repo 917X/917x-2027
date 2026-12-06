@@ -224,11 +224,18 @@ void Lift::liftControl() {
 
     // At MATCHLOADING the arm swings to FRONT_ANGLE on raw matchloadPushPower - P is too weak near the end to get it
     // there.  Once it lands it keeps pushing into the hardstop for matchloadPushTime ms, then P holds FRONT_ANGLE.
-    // Knocked more than matchloadPushTolerance short, it goes back to pushing.  After the limit check so
+    // Knocked more than the tolerance short, it goes back to pushing.  After the limit check so
     // PIVOT_MAX_ANGLE can't cut it off.  Off once setPivot() or manual pivot takes the arm, e.g. claw_autoclose
     // raising it after a grab
     if (matchloadPush && !pivotManual) {
-      bool landed = pivotPosition > FRONT_ANGLE - matchloadPushTolerance;  // past it counts too - that's the hardstop
+      // Driver: driverPushTightTolerance for driverPushTightTime ms from the press, so it keeps pushing the arm
+      // down, then driverPushLooseTolerance.  Auton always uses matchloadPushTolerance
+      double pushTolerance = matchloadPushTolerance;
+      if (driverSwing) {
+        pushTolerance = driverPushTightLeft > 0 ? driverPushTightTolerance : driverPushLooseTolerance;
+        if (driverPushTightLeft > 0) driverPushTightLeft -= 10;
+      }
+      bool landed = pivotPosition > FRONT_ANGLE - pushTolerance;  // past it counts too - that's the hardstop
       if (!landed) {
         matchloadHolding = false;  // not there yet, or knocked off - push it in
         matchloadPushLeft = matchloadPushTime;
@@ -354,6 +361,7 @@ void Lift::matchloadDriver(double above) {
   set(MATCHLOADING);
   matchloadAbove = above;
   driverSwing = true;
+  driverPushTightLeft = driverPushTightTime;  // every press gets the tight tolerance again
 }
 
 void Lift::setLevel(LiftState level, bool back) {

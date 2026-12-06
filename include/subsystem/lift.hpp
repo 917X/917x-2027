@@ -134,7 +134,12 @@ class Lift {
   int matchloadSwingPower = 127;      // driver's A (matchloadDriver()) swings at this, then pushes at matchloadPushPower once it lands
   bool driverSwing = false;           // this MATCHLOADING came from matchloadDriver() - set() clears it
   double matchloadAbove = 0;          // MATCHLOADING aims this far over MATCHLOADING_HEIGHT - matchloadDriver() sets it, set() clears it
-  double matchloadPushTolerance = 2;  // degrees - within this of FRONT_ANGLE (or past it) counts as landed  (PLACEHOLDER)
+  double matchloadPushTolerance = 2;  // degrees - within this of FRONT_ANGLE (or past it) counts as landed.  Auton only -
+                                      // driver's matchloadDriver() uses the two below  (PLACEHOLDER)
+  double driverPushTightTolerance = 1;  // degrees - driver's landed tolerance for the first driverPushTightTime ms after the press
+  double driverPushLooseTolerance = 7;  // degrees - driver's landed tolerance after that, until the next press
+  int driverPushTightTime = 5000;       // ms the driver's push keeps driverPushTightTolerance
+  int driverPushTightLeft = 0;          // ms of driverPushTightTolerance left - matchloadDriver() restarts it
   int matchloadPushTime = 300;        // ms it keeps pushing after it lands - then plain P holds FRONT_ANGLE  (PLACEHOLDER)
   int matchloadPushLeft = 0;          // ms of pushing left since it landed
   bool matchloadHolding = false;      // done pushing, P is holding FRONT_ANGLE - set() clears it
@@ -213,7 +218,7 @@ class Lift {
                                      // is at the level.  claw_autoclose also raises the arm here after it grabs a matchload
   double FRONT_LEVEL_ANGLE = 262;    // front LEVEL_1-3 - the arm holds this once the lift is at the level
   double PRESCORING_ANGLE = 135;
-  double BACK_ANGLE = 134;
+  double BACK_ANGLE = 128;   //134
   double LOADING_ANGLE = -5;
 
   // The arm never drives past these
