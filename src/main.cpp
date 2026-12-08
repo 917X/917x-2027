@@ -263,13 +263,33 @@ void screen_print_tracker(ez::tracking_wheel* tracker, std::string name, int lin
  * and will help you debug problems you're having
  */
 void ez_screen_task() {
+  std::string liftRpm = "0";
+  double liftRpmSum = 0;  // the readings since the last time the screen's number changed, added up
+  int liftRpmCount = 0;   // how many readings that is
   while (true) {
     // Only run this when not connected to a competition switch
     if (!pros::competition::is_connected()) {
+      // Lift RPM from the rotation sensor, averaged over every 20 readings so the number holds still enough to read.
+      // get_velocity() / 6 is RPM - the header calls it centidegrees per second, but on the robot / 600 read 100
+      // times too low.  PROS_ERR while the sensor's unplugged
+      int liftVelocity = lift.liftRotation.get_velocity();
+      if (liftVelocity == PROS_ERR) {
+        liftRpm = "no sensor";
+        liftRpmSum = 0;
+        liftRpmCount = 0;
+      } else {
+        liftRpmSum += liftVelocity / 6.0;
+        if (++liftRpmCount >= 20) {
+          liftRpm = util::to_string_with_precision(liftRpmSum / liftRpmCount);
+          liftRpmSum = 0;
+          liftRpmCount = 0;
+        }
+      }
       ez::screen_print("x: " + util::to_string_with_precision(chassis.odom_x_get()) +
                            "\ny: " + util::to_string_with_precision(chassis.odom_y_get()) +
                            "\na: " + util::to_string_with_precision(chassis.odom_theta_get()) +
                            "\nlift: " + util::to_string_with_precision(lift.height()) +
+                           "\nlift rpm: " + liftRpm +
                            "\narm: " + util::to_string_with_precision(lift.armAngle()),
                        1);
     }
