@@ -23,7 +23,6 @@ pros::Distance right_sensor(16);  // not on the robot, free port
 pros::Distance back_sensor(14);
 
 // Mechanisms
-pros::Motor intakeMotor(-19);
 pros::MotorGroup liftMotors({-18, 2});  // 2 is only plugged in sometimes; make it -2 if it fights -18
 pros::Rotation liftRotation(17);
 pros::Motor pivotMotor(-11);       // PLACEHOLDER

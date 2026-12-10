@@ -5,7 +5,6 @@
 #include "subsystem/piston.hpp"
 
 // Your own devices (besides the ones RW uses, which are in rw/devices.h), defined in src/rw-config.cpp
-extern pros::Motor intakeMotor;
 extern pros::MotorGroup liftMotors;
 extern pros::Rotation liftRotation;
 extern pros::Motor pivotMotor;
