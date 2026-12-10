@@ -451,6 +451,11 @@ void Lift::matchloadDriver(double above) {
   driverPushTightLeft = driverPushTightTime;  // every press gets the tight tolerance again
 }
 
+bool Lift::atMatchload(double above) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  return liftState == MATCHLOADING && matchloadAbove == above;
+}
+
 bool Lift::waitUntilCompletion(int timeout, bool waitForArm) {
   // Two frames, so the lift task has run since the last command and the arm's target is the new state's
   pros::delay(2 * FRAME_MS);

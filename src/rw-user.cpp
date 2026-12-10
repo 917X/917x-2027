@@ -21,7 +21,8 @@ double stick(pros::controller_analog_e_t axis) {
 //   R2        score - drop, open the claw, then up scoreRise from where it let go (at zero: only opens the claw)
 //   DOWN      driver score - drop driverScoreDrop, open the claw, then all the way down (at zero: only opens the claw)
 //   RIGHT     LOADING - lift to LOADING_HEIGHT, arm all the way back
-//   B         matchload - open the claw, lift to MATCHLOADING_HEIGHT and swing the arm to FRONT_ANGLE at once
+//   B         matchload - open the claw, lift to MATCHLOADING_HEIGHT and swing the arm to FRONT_ANGLE at once.
+//             Again at the same height: the claw closes by itself on the next pin and lifts the arm out of the loader
 //   UP        same as B, MATCHLOADING_UP higher
 //   X / A     raw lift up / down (hold)
 //   Y         open / close the claw
@@ -43,8 +44,10 @@ void runDriver() {
   auto pressed = [](pros::controller_digital_e_t button) { return controller_1.get_digital_new_press(button); };
   auto held = [](pros::controller_digital_e_t button) { return controller_1.get_digital(button); };
   auto matchload = [](double above) {
-    claw.set(true);
+    bool again = lift.atMatchload(above);
+    claw.open();
     lift.matchloadDriver(above);
+    if (again) claw.driverAutoclose(5000);
   };
 
   while (true) {
@@ -56,7 +59,7 @@ void runDriver() {
     if (pressed(pros::E_CONTROLLER_DIGITAL_RIGHT)) lift.set(Lift::LOADING);
     if (pressed(pros::E_CONTROLLER_DIGITAL_B)) matchload(0);
     if (pressed(pros::E_CONTROLLER_DIGITAL_UP)) matchload(lift.MATCHLOADING_UP);
-    if (pressed(pros::E_CONTROLLER_DIGITAL_Y)) claw.set(!claw.get());
+    if (pressed(pros::E_CONTROLLER_DIGITAL_Y)) claw.toggle();
 
     // Levels and front / back. A tap waits until it's let go, or chordWindow ms, before moving a level.
     // If the other button comes down in that time it's a toggle instead, so the toggle never moves a level first
@@ -106,6 +109,7 @@ void runPreAutonomous() {
 
   // Holds the lift at ZERO and runs its states from here on. Zeroes the lift and arm where they sit now
   pros::Task([] { lift.liftControl(); }, "lift");
+  pros::Task([] { claw.clawControl(); }, "claw");  // autoclose waits
 
   // odom tracking (picks the setup from using_horizontal_tracker / using_vertical_tracker)
   startOdometry();

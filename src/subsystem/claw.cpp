@@ -1,0 +1,138 @@
+#include "subsystem/claw.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <mutex>
+
+#include "rw/motor-control.h"
+
+Claw::Claw(Piston& piston, pros::Distance& sensor, Lift& lift) : piston(piston), sensor(sensor), lift(lift) {}
+
+void Claw::clawControl() {
+  while (true) {
+    pros::delay(10);
+    update();
+  }
+}
+
+void Claw::update() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  if (mode == IDLE) return;
+  uint32_t now = pros::millis();
+
+  if (mode == GRIPPING) {
+    if (static_cast<int32_t>(now - gripUntil) < 0) return;
+    mode = IDLE;
+    // Only if nothing has moved the lift since - a set() or a button press while it waited wins
+    if (moveLift && lift.state() == liftWaiting) lift.set(liftAfter);
+    if (raiseArm && lift.state() == Lift::MATCHLOADING) lift.setPivot(lift.AUTOSCORE_LIFT);  // just out of the loader
+    return;
+  }
+
+  uint32_t waited = now - startMs;
+  bool timedOut = waited >= static_cast<uint32_t>(timeoutMs);
+  bool sees = seesPin(now);
+  bool reached = atPoint && std::hypot(x_pos - pointX, y_pos - pointY) <= pointTolerance;
+  if (sees || reached || (timedOut && closeOnTimeout)) {
+    piston.set(false);
+    if (sees)
+      printf("CLAW grabbed after %lu ms - %.0f in/s, under %d mm\n", static_cast<unsigned long>(waited), speedIps, grabAt);
+    else if (reached)
+      printf("CLAW closed at (%.1f, %.1f)\n", pointX, pointY);
+    else
+      printf("!! claw autoclose timed out after %d ms - closed anyway\n", timeoutMs);
+    // A sees-pin grab in driver raises the arm; autocloseThenLift() moves the lift either way
+    raiseArm = raiseArm && sees;
+    if (moveLift || raiseArm) {
+      mode = GRIPPING;
+      gripUntil = now + gripMs;
+    } else {
+      mode = IDLE;
+    }
+  } else if (timedOut) {
+    // Driver: nothing got fed in.  Auton: missed the pin
+    printf("%sclaw autoclose timed out after %d ms - left open\n", speedBased ? "" : "!! ", timeoutMs);
+    mode = IDLE;
+  }
+}
+
+bool Claw::seesPin(uint32_t now) {
+  double drive = (getLeftRotationDegree() + getRightRotationDegree()) / 2.0 * wheel_distance_in / 360.0;
+  driveIn[samples % SAMPLES] = drive;
+  sampleMs[samples % SAMPLES] = now;
+  samples++;
+  int oldest = samples < SAMPLES ? 0 : samples % SAMPLES;
+  double dt = (now - sampleMs[oldest]) / 1000.0;
+  speedIps = dt > 0 ? (drive - driveIn[oldest]) / dt : 0;
+  if (!std::isfinite(speedIps) || speedIps > maxSpeedIps) speedIps = 0;
+  grabAt = speedBased ? std::min(maxGrabMm, grabMm + static_cast<int>(std::max(0.0, speedIps) * 25.4 * leadS))
+                      : autoGrabMm;
+  return sensor.get() < grabAt;  // PROS_ERR (unplugged) never counts
+}
+
+void Claw::start(int timeoutMs, bool closeOnTimeout) {
+  piston.set(true);  // open, ready for the pin
+  mode = WAITING;
+  startMs = pros::millis();
+  this->timeoutMs = timeoutMs;
+  this->closeOnTimeout = closeOnTimeout;
+  speedBased = false;
+  raiseArm = false;
+  moveLift = false;
+  atPoint = false;
+  samples = 0;
+  speedIps = 0;
+}
+
+void Claw::autoclose(int timeoutMs, bool closeOnTimeout) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  start(timeoutMs, closeOnTimeout);
+}
+
+void Claw::autocloseThenLift(int timeoutMs, Lift::LiftState liftAfter, bool closeOnTimeout) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  start(timeoutMs, closeOnTimeout);
+  moveLift = true;
+  this->liftAfter = liftAfter;
+  liftWaiting = lift.state();
+}
+
+void Claw::autocloseAt(double x, double y, int timeoutMs, double toleranceIn) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  start(timeoutMs, true);
+  atPoint = true;
+  pointX = x;
+  pointY = y;
+  pointTolerance = toleranceIn;
+}
+
+void Claw::driverAutoclose(int timeoutMs) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  start(timeoutMs, false);
+  speedBased = true;
+  raiseArm = true;
+}
+
+void Claw::open() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  mode = IDLE;
+  piston.set(true);
+}
+
+void Claw::close() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  mode = IDLE;
+  piston.set(false);
+}
+
+void Claw::toggle() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  mode = IDLE;
+  piston.set(!piston.get());
+}
+
+bool Claw::waiting() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  return mode != IDLE;
+}

@@ -1,5 +1,6 @@
 #pragma once
 #include "rw/api.h"
+#include "subsystem/claw.hpp"
 #include "subsystem/lift.hpp"
 #include "subsystem/piston.hpp"
 
@@ -10,11 +11,12 @@ extern pros::Rotation liftRotation;
 extern pros::Motor pivotMotor;
 extern pros::Rotation pivotRotation;
 extern pros::Motor toggleMotor;
-extern Piston claw;
+extern Piston clawPiston;  // use claw (below) - the lift's score opens it directly
 extern pros::Distance clawDistance;
 
 // Subsystems
 extern Lift lift;
+extern Claw claw;
 
 // Your autonomous routines (src/rw-autons.cpp). Add each one to the selector in src/rw-user.cpp
 void exampleAuton();

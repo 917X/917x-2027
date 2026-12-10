@@ -101,6 +101,7 @@ class Lift {
   // MATCHLOADING with the arm swinging at matchloadSwingPower while the lift goes down, instead of waiting for
   // MATCHLOADING_PIVOT_HEIGHT like set(MATCHLOADING).  above: how far over MATCHLOADING_HEIGHT
   void matchloadDriver(double above = 0);
+  bool atMatchload(double above);  // at MATCHLOADING, above MATCHLOADING_HEIGHT by this much
   // Blocks until the lift is within waitTolerance of its height (and with waitForArm, the arm within
   // pivotWaitTolerance of its angle), or timeout ms.  Waits for SCORE / HOMING to finish.  false if it timed out
   bool waitUntilCompletion(int timeout = 2000, bool waitForArm = false);
