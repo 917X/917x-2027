@@ -2,10 +2,26 @@
 
 // Modify autonomous, driver, or pre-auton code below. src/main.cpp calls these.
 
+// Every auton's name in selector order, so telemetry can log which one ran. RW's selector holds 12
+static const char* autonNames[12];
+static int autonCount = 0;
+
+static void addRoutine(const char* name, void (*routine)()) {
+  addAuton(name, routine);
+  if (autonCount < 12) autonNames[autonCount++] = name;
+}
+
+const char* selectedAutonName() {
+  int i = getSelectedAuton();
+  return i >= 0 && i < autonCount ? autonNames[i] : "no auton";
+}
+
 void runAutonomous() {
   // Runs the routine picked on the Brain screen (or with the controller arrows while disabled).
   // Add routines to the list in runPreAutonomous() below.
+  telemetry.autonStart(selectedAutonName());
   runSelectedAuton();
+  telemetry.autonEnd();
 }
 
 // Controller sticks read -127 to 127; RW's driver functions take -100 to 100
@@ -119,10 +135,12 @@ void runPreAutonomous() {
   // startMcl();
 
   // Autonomous routines for the selector, in the order they appear on the Brain screen
-  addAuton("Tuning Test", exampleAuton);
-  addAuton("Odom Test", exampleAuton2);
-  addAuton("Path Example", pathExample);
-  addAuton("Profiled Example", profiledExample);
-  addAuton("Drive Calibration", calibrateDrive);  // For the simulator (see the docs: Simulator > Calibrating)
+  addRoutine("Tuning Test", exampleAuton);
+  addRoutine("Odom Test", exampleAuton2);
+  addRoutine("Path Example", pathExample);
+  addRoutine("Profiled Example", profiledExample);
+  addRoutine("Drive Calibration", calibrateDrive);  // For the simulator (see the docs: Simulator > Calibrating)
   startAutonSelector();
+
+  telemetry.start();  // last - it reads the devices and subsystems above
 }

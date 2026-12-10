@@ -7,6 +7,7 @@
 
 #include "pros/error.h"
 #include "pros/motors.h"
+#include "subsystem/telemetry.hpp"
 
 namespace {
 constexpr int FRAME_MS = 10;
@@ -50,8 +51,8 @@ void BackedSensor::goOut(const char* why) {
   outMs = 0;
   steadyFrames = 0;
   isKnown = std::isfinite(lostMotor) && std::isfinite(ratio);
-  printf("!! %s %s at %.0f - %s\n", name, why, lostValue,
-         isKnown ? "going off its motor" : "stopped, it hasn't moved enough to learn its motor");
+  telemetry.alert("%s %s at %.0f - %s", name, why, lostValue,
+                  isKnown ? "going off its motor" : "stopped, it hasn't moved enough to learn its motor");
 }
 
 void BackedSensor::update(double motorDeg) {
@@ -114,7 +115,7 @@ void BackedSensor::update(double motorDeg) {
   const char* how = keptCount    ? "kept its count, at"
                     : estimating ? "restored from its motor to"
                                  : "carried on from its last value,";
-  printf("%s back after %d ms - %s %.0f\n", name, outMs, how, value.load());
+  telemetry.event("%s back after %d ms - %s %.0f", name, outMs, how, value.load());
 }
 
 // ---------------------------------------------------------------------------
@@ -315,11 +316,11 @@ void Lift::advanceHoming() {
   if (homeTime % 50 == 0) printf("homing current %d mA  loose %d  loaded %d ms\n", current, homeLoose, loadedTime);
 
   if (loadedTime >= homeLoadedTime) {
-    printf("LIFT homed after %d ms\n", homeTime);
+    telemetry.log("LIFT", "homed after %d ms", homeTime);
     liftSensor.zero(liftMotors.get_position());
     transition(ZERO);
   } else if (homeTime >= homeTimeout) {
-    printf("!! lift homing gave up after %d ms - never felt the bottom, not zeroed\n", homeTime);
+    telemetry.alert("lift homing gave up after %d ms - never felt the bottom, not zeroed", homeTime);
     transition(RAW_HOLD);
   }
 }
@@ -470,8 +471,8 @@ bool Lift::waitUntilCompletion(int timeout, bool waitForArm) {
       bool armThere = !waitForArm || std::abs(arm - armAim) <= pivotWaitTolerance;
       if (!running && liftThere && armThere) return true;
       if (waited >= timeout) {
-        printf("!! lift wait timed out after %d ms - lift %.0f (wants %.0f)  arm %.0f (wants %.0f)  %s\n", waited,
-               position, targetHeightLocked(), arm, armAim, stateName(liftState));
+        telemetry.alert("lift wait timed out after %d ms - lift %.0f (wants %.0f)  arm %.0f (wants %.0f)  %s", waited,
+                        position, targetHeightLocked(), arm, armAim, stateName(liftState));
         return false;
       }
     }

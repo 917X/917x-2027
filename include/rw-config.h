@@ -3,6 +3,7 @@
 #include "subsystem/claw.hpp"
 #include "subsystem/lift.hpp"
 #include "subsystem/piston.hpp"
+#include "subsystem/telemetry.hpp"
 
 // Your own devices (besides the ones RW uses, which are in rw/devices.h), defined in src/rw-config.cpp
 extern pros::MotorGroup liftMotors;
@@ -27,3 +28,4 @@ void profiledExample();
 void runPreAutonomous();
 void runAutonomous();
 void runDriver();
+const char* selectedAutonName();  // the auton picked in the selector

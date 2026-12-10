@@ -2,10 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <mutex>
 
 #include "rw/motor-control.h"
+#include "subsystem/telemetry.hpp"
 
 Claw::Claw(Piston& piston, pros::Distance& sensor, Lift& lift) : piston(piston), sensor(sensor), lift(lift) {}
 
@@ -37,11 +37,14 @@ void Claw::update() {
   if (sees || reached || (timedOut && closeOnTimeout)) {
     piston.set(false);
     if (sees)
-      printf("CLAW grabbed after %lu ms - %.0f in/s, under %d mm\n", static_cast<unsigned long>(waited), speedIps, grabAt);
+      telemetry.log("CLAW", "autoclose grabbed after %lu ms - %.0f in/s, under %d mm",
+                    static_cast<unsigned long>(waited), speedIps, grabAt);
     else if (reached)
-      printf("CLAW closed at (%.1f, %.1f)\n", pointX, pointY);
+      telemetry.log("CLAW", "autoclose closed at (%.1f, %.1f)", pointX, pointY);
+    else if (telemetry.autonRunning())
+      telemetry.alert("claw autoclose timed out after %d ms - closed anyway", timeoutMs);
     else
-      printf("!! claw autoclose timed out after %d ms - closed anyway\n", timeoutMs);
+      telemetry.log("CLAW", "autoclose timed out after %d ms - closed", timeoutMs);
     // A sees-pin grab in driver raises the arm; autocloseThenLift() moves the lift either way
     raiseArm = raiseArm && sees;
     if (moveLift || raiseArm) {
@@ -51,8 +54,11 @@ void Claw::update() {
       mode = IDLE;
     }
   } else if (timedOut) {
-    // Driver: nothing got fed in.  Auton: missed the pin
-    printf("%sclaw autoclose timed out after %d ms - left open\n", speedBased ? "" : "!! ", timeoutMs);
+    // In an auton that means it missed its pin.  In driver it just means nothing got fed in
+    if (telemetry.autonRunning())
+      telemetry.alert("claw autoclose timed out after %d ms - left open", timeoutMs);
+    else
+      telemetry.log("CLAW", "autoclose timed out after %d ms - left open", timeoutMs);
     mode = IDLE;
   }
 }
