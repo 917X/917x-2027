@@ -29,8 +29,11 @@ pros::Rotation liftRotation(17);
 pros::Motor pivotMotor(-11);       // PLACEHOLDER
 pros::Rotation pivotRotation(15);  // PLACEHOLDER
 pros::Motor toggleMotor(3);        // PLACEHOLDER
-pros::adi::DigitalOut claw('H');   // true = open
+Piston claw('H');                  // true = open
 pros::Distance clawDistance(12);
+
+// Subsystems - after the devices they use
+Lift lift(liftMotors, liftRotation, pivotMotor, pivotRotation, claw);
 
 // ============================================================================
 // ROBOT

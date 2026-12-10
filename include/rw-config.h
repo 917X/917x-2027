@@ -1,6 +1,7 @@
 #pragma once
 #include "rw/api.h"
-#include "pros/adi.hpp"
+#include "subsystem/lift.hpp"
+#include "subsystem/piston.hpp"
 
 // Your own devices (besides the ones RW uses, which are in rw/devices.h), defined in src/rw-config.cpp
 extern pros::Motor intakeMotor;
@@ -9,8 +10,11 @@ extern pros::Rotation liftRotation;
 extern pros::Motor pivotMotor;
 extern pros::Rotation pivotRotation;
 extern pros::Motor toggleMotor;
-extern pros::adi::DigitalOut claw;
+extern Piston claw;
 extern pros::Distance clawDistance;
+
+// Subsystems
+extern Lift lift;
 
 // Your autonomous routines (src/rw-autons.cpp). Add each one to the selector in src/rw-user.cpp
 void exampleAuton();

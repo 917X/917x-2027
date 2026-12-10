@@ -1,0 +1,548 @@
+#include "subsystem/lift.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <mutex>
+
+#include "pros/error.h"
+#include "pros/motors.h"
+
+namespace {
+constexpr int FRAME_MS = 10;
+
+bool isPosition(Lift::LiftState s) { return s <= Lift::LEVEL_5; }
+bool isLevel(Lift::LiftState s) { return s >= Lift::LEVEL_1 && s <= Lift::LEVEL_5; }
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// BackedSensor
+// ---------------------------------------------------------------------------
+
+BackedSensor::BackedSensor(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump)
+    : sensor(sensor), name(name), keepTolerance(keepTolerance), maxJump(maxJump) {}
+
+void BackedSensor::zero(double motorDeg) {
+  // Zeroes off the reading instead of reset_position(), which can still read the old count for a frame
+  int32_t raw = sensor.get_position();
+  value = 0;
+  anchorValue = 0;
+  anchorMotor = motorDeg;
+  lastMotor = motorDeg;
+  steadyFrames = 0;
+  out = false;
+  if (raw == PROS_ERR) {
+    // Nothing to zero against - out from 0, and whatever it reads once it's back carries on from there
+    offset = 0;
+    lastReading = 0;
+    goOut("unplugged at zero");
+    return;
+  }
+  lastReading = raw / 100.0;  // centidegrees -> degrees
+  offset = -lastReading;
+  isKnown = true;
+}
+
+void BackedSensor::goOut(const char* why) {
+  out = true;
+  lostValue = value;
+  lostMotor = lastMotor;  // from the last good frame - PROS_ERR_F if the motor was out then too
+  outMs = 0;
+  steadyFrames = 0;
+  isKnown = std::isfinite(lostMotor) && std::isfinite(ratio);
+  printf("!! %s %s at %.0f - %s\n", name, why, lostValue,
+         isKnown ? "going off its motor" : "stopped, it hasn't moved enough to learn its motor");
+}
+
+void BackedSensor::update(double motorDeg) {
+  bool motorOk = std::isfinite(motorDeg);  // PROS_ERR_F is infinity
+  int32_t raw = sensor.get_position();
+  bool readingOk = raw != PROS_ERR;
+  double reading = raw / 100.0;
+
+  if (!out) {
+    if (readingOk && std::abs(reading - lastReading) <= maxJump) {
+      lastReading = reading;
+      lastMotor = motorDeg;
+      value = reading + offset;
+      // A motor that read PROS_ERR may have lost its count too, so the ratio starts again from a new anchor
+      if (!motorOk) {
+        anchorMotor = PROS_ERR_F;
+      } else if (!std::isfinite(anchorMotor)) {
+        anchorMotor = motorDeg;
+        anchorValue = value;
+      } else if (std::abs(motorDeg - anchorMotor) >= learnMotorDeg) {
+        ratio = (value - anchorValue) / (motorDeg - anchorMotor);
+      }
+      return;
+    }
+    goOut(readingOk ? "jumped" : "dropped out");
+  }
+
+  // Out - the motor stands in.  A motor that drops out too may come back with a different count, so once it reads
+  // PROS_ERR it can't stand in again until the sensor's back
+  outMs += FRAME_MS;
+  if (!motorOk) {
+    lostMotor = PROS_ERR_F;
+    anchorMotor = PROS_ERR_F;
+  }
+  bool estimating = std::isfinite(lostMotor) && std::isfinite(ratio);
+  if (estimating) value = lostValue + ratio * (motorDeg - lostMotor);
+  isKnown = estimating;
+
+  if (!readingOk) {
+    steadyFrames = 0;
+    return;
+  }
+  steadyFrames = steadyFrames > 0 && std::abs(reading - lastReading) <= maxJump ? steadyFrames + 1 : 1;
+  lastReading = reading;
+  if (steadyFrames < restoreFrames) return;
+
+  // Back.  Within keepTolerance of value, it kept its count and the old offset still fits.  Otherwise it carries on
+  // from value: the motor's estimate, or with nothing to go off, the last value it had
+  bool keptCount = std::abs(reading + offset - value) <= keepTolerance;
+  if (!keptCount) offset = value - reading;
+  value = reading + offset;
+  if (!estimating) {
+    // value didn't follow the motor while it was out, so the old anchor no longer lines up with it
+    anchorMotor = motorOk ? motorDeg : PROS_ERR_F;
+    anchorValue = value;
+  }
+  lastMotor = motorDeg;
+  isKnown = true;
+  out = false;
+  const char* how = keptCount    ? "kept its count, at"
+                    : estimating ? "restored from its motor to"
+                                 : "carried on from its last value,";
+  printf("%s back after %d ms - %s %.0f\n", name, outMs, how, value.load());
+}
+
+// ---------------------------------------------------------------------------
+// Lift - the lift task
+// ---------------------------------------------------------------------------
+
+Lift::Lift(pros::MotorGroup& liftMotors, pros::Rotation& liftRotation, pros::Motor& pivotMotor,
+           pros::Rotation& pivotRotation, Piston& claw)
+    : liftMotors(liftMotors),
+      pivotMotor(pivotMotor),
+      claw(claw),
+      liftSensor(liftRotation, "lift rot", 15, 200),  // the lift moves well under 200 degrees in 10 ms
+      armSensor(pivotRotation, "arm rot", 3, 60) {}
+
+void Lift::liftControl() {
+  {
+    std::lock_guard<pros::Mutex> lock(mtx);
+    liftMotors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);  // _all - set_brake_mode() only sets the first motor
+    pivotMotor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
+    liftSensor.zero(liftMotors.get_position());  // the lift starts at ZERO_HEIGHT
+    armSensor.zero(pivotMotor.get_position());   // the arm's angles count from where it starts
+  }
+  while (true) {
+    pros::delay(FRAME_MS);
+    update();
+  }
+}
+
+void Lift::update() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  frame++;
+  liftSensor.update(liftMotors.get_position());
+  armSensor.update(pivotMotor.get_position());
+
+  // A motor unplugged when the brake mode is set never gets it - keep setting it, so the second lift motor holds
+  // too when it's plugged in after the program starts
+  if (frame % 50 == 0) {
+    liftMotors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
+    pivotMotor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
+  }
+
+  // Raw only lasts while raw() keeps getting called - the driver task stopping mid-press lets go
+  if ((liftState == RAW_UP || liftState == RAW_DOWN) && pros::millis() - rawMs > static_cast<uint32_t>(rawTimeoutMs))
+    transition(RAW_HOLD);
+  if (liftState == SCORE) advanceScore(liftSensor.get());
+  if (liftState == HOMING) advanceHoming();
+
+  const double position = liftSensor.get();  // after advanceHoming(), which may have zeroed it
+  const double arm = armSensor.get();
+  const LiftState state = liftState;
+
+  // Where the lift and arm aim.  pivotTarget is kept between frames: states that don't set it hold the last angle
+  double target = position;  // raw states and HOMING get no P power
+  bool matchloadPush = false;
+  switch (state) {
+    case ZERO:
+      target = ZERO_HEIGHT;
+      break;
+    case MATCHLOADING:
+      target = MATCHLOADING_HEIGHT + matchloadAbove;
+      if (driverSwing || position < MATCHLOADING_PIVOT_HEIGHT) {
+        pivotTarget = FRONT_ANGLE;
+        matchloadPush = true;
+      }
+      break;
+    case FLOORPIN:
+      target = FLOORPIN_HEIGHT;
+      pivotTarget = FLOORPIN_ANGLE;
+      break;
+    case LOADING:
+      target = LOADING_HEIGHT;
+      pivotTarget = LOADING_ANGLE;
+      break;
+    case LEVEL_1:
+    case LEVEL_2:
+    case LEVEL_3:
+    case LEVEL_4:
+    case LEVEL_5:
+      target = levelHeight(state, back);
+      pivotTarget = state == LEVEL_1 || (state <= LEVEL_3 && !back) ? FRONT_LEVEL_ANGLE : BACK_ANGLE;
+      break;
+    case SCORE:
+      target = scorePhase == RAISING ? scoreBottom + scoreRise : scoreLow();
+      break;
+    case CUSTOM_HEIGHT:
+      target = customHeight;
+      break;
+    case RAW_UP:
+    case RAW_DOWN:
+    case RAW_HOLD:
+    case HOMING:
+      break;
+  }
+  if (scoringAngleHold && isLevel(state)) {
+    bool frontLevel = state == LEVEL_1 || ((state == LEVEL_2 || state == LEVEL_3) && !back);
+    if (frontLevel && std::abs(position - target) > levelAngleTolerance) {
+      pivotTarget = FRONT_SCORING_ANGLE;
+    } else {
+      scoringAngleHold = false;  // the lift's there (or it's a back level) - the arm goes to the level's angle
+    }
+  }
+  if (pivotManual) pivotTarget = pivotManualTarget;
+  matchloadPush = matchloadPush && !pivotManual;
+
+  // Lift power
+  int power = target > position ? std::clamp(static_cast<int>(kP * (target - position)), -speed, speed)
+                                : std::clamp(static_cast<int>(kP * (target - position)), -lowerSpeed, lowerSpeed);
+  if (state == SCORE) {
+    power = std::max(power, -scoreDropSpeed);
+    // From the back, the lift keeps going down while the claw lets go instead of stopping at scoreLow
+    if (scorePhase == RELEASING && backScoring()) power = -scoreDropSpeed;
+  }
+  if (state == RAW_UP) power = rawSpeed;
+  if (state == RAW_DOWN) power = -rawSpeed;
+  if (state == RAW_HOLD) power = 0;  // the HOLD brake keeps it where it stopped
+  if (position >= MAX_POSITION && power > 0) power = 0;
+  if (position <= MIN_POSITION && power < 0) power = 0;
+  if (!liftSensor.known()) power = 0;  // every number above is a guess - stop and let the brake hold
+  if (state == HOMING) power = -homeSpeed;  // goes off current, not height - past MIN_POSITION and with no sensor
+
+  // Arm power.  Back scoring uses pivotLoadedKP - the arm's carrying the pin over to the back
+  double armKP = backScoring() ? pivotLoadedKP : pivotKP;
+  int pivotPower = std::clamp(static_cast<int>(armKP * (pivotTarget - arm)), -pivotSpeed, pivotSpeed);
+  if (arm >= PIVOT_MAX_ANGLE && pivotPower > 0) pivotPower = 0;
+  if (arm <= PIVOT_MIN_ANGLE && pivotPower < 0) pivotPower = 0;
+
+  // MATCHLOADING: raw power to FRONT_ANGLE, a push into the hardstop once it lands, then P holds.  After the limit
+  // check so PIVOT_MAX_ANGLE can't cut the push off
+  if (matchloadPush) {
+    double pushTolerance = matchloadPushTolerance;
+    if (driverSwing) {
+      pushTolerance = driverPushTightLeft > 0 ? driverPushTightTolerance : driverPushLooseTolerance;
+      if (driverPushTightLeft > 0) driverPushTightLeft -= FRAME_MS;
+    }
+    bool landed = arm > FRONT_ANGLE - pushTolerance;  // past it counts too - that's the hardstop
+    if (!landed) {
+      matchloadHolding = false;  // not there yet, or knocked off - push it in
+      matchloadPushLeft = matchloadPushTime;
+    } else if (!matchloadHolding) {
+      matchloadPushLeft -= FRAME_MS;
+      if (matchloadPushLeft <= 0) matchloadHolding = true;
+    }
+    if (!matchloadHolding) pivotPower = driverSwing && !landed ? matchloadSwingPower : matchloadPushPower;
+  } else {
+    matchloadHolding = false;  // the next swing pushes from the start
+    matchloadPushLeft = matchloadPushTime;
+  }
+  if (!armSensor.known()) pivotPower = 0;
+
+  liftMotors.move(power);
+  pivotMotor.move(pivotPower);
+
+  if (frame % 10 == 0)
+    printf("Lift %s%s  height %.0f / %.0f  arm %.1f / %.1f\n", stateName(state), back ? " back" : "", position, target,
+           arm, armTargetLocked());
+}
+
+void Lift::advanceScore(double position) {
+  scoreTime += FRAME_MS;
+  switch (scorePhase) {
+    case DROPPING:
+      if (position <= scoreLow() + scoreTolerance || scoreTime >= scoreMoveTimeout) {
+        scoreTime = 0;
+        scoreBottom = position;
+        if (claw.get()) {
+          scorePhase = RAISING;  // already open - nothing to wait for
+        } else {
+          claw.set(true);
+          scorePhase = RELEASING;
+        }
+      }
+      break;
+    case RELEASING:
+      // Give the claw time to let go before pulling away
+      if (scoreTime >= scoreReleaseTime) {
+        scorePhase = RAISING;
+        scoreBottom = position;  // the rise starts from where it let go
+        scoreTime = 0;
+      }
+      break;
+    case RAISING:
+      // Done - hold right there, since going back to a level would just drop it to that height again
+      if (position >= scoreBottom + scoreRise - scoreTolerance || scoreTime >= scoreMoveTimeout) transition(RAW_HOLD);
+      break;
+  }
+  // driverScore(): it's let go, so all the way down instead of up
+  if (liftState == SCORE && scoreToZero && scorePhase == RAISING) transition(ZERO);
+}
+
+void Lift::advanceHoming() {
+  homeTime += FRAME_MS;
+  int current = std::abs(liftMotors.get_current_draw());  // mA - the first motor only
+  // The current reads 0 before the motor starts and spikes while it speeds up - don't look at it until that's over
+  if (homeTime > homeIgnoreTime) {
+    if (current < homeLooseCurrent) homeLoose = true;  // the string's loose - a jump from here means it's lifting
+    loadedTime = homeLoose && current > homeLoadedCurrent ? loadedTime + FRAME_MS : 0;
+  }
+  if (homeTime % 50 == 0) printf("homing current %d mA  loose %d  loaded %d ms\n", current, homeLoose, loadedTime);
+
+  if (loadedTime >= homeLoadedTime) {
+    printf("LIFT homed after %d ms\n", homeTime);
+    liftSensor.zero(liftMotors.get_position());
+    transition(ZERO);
+  } else if (homeTime >= homeTimeout) {
+    printf("!! lift homing gave up after %d ms - never felt the bottom, not zeroed\n", homeTime);
+    transition(RAW_HOLD);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lift - commands
+// ---------------------------------------------------------------------------
+
+void Lift::transition(LiftState next) {
+  // From MATCHLOADING to a front level the arm waits at FRONT_SCORING_ANGLE while the lift goes up.  Another level
+  // picked while it's still waiting keeps it waiting, for that level
+  scoringAngleHold = isLevel(next) && (liftState == MATCHLOADING || scoringAngleHold);
+  if (isPosition(next)) {
+    lastLevel = next;
+    // LEVEL_1 only exists in front and LEVEL_4-5 only in back.  The rest keep the side
+    if (next == LEVEL_1) back = false;
+    if (next >= LEVEL_4) back = true;
+  }
+  pivotManual = false;  // the new state picks the arm angle again
+  matchloadHolding = false;  // MATCHLOADING again pushes the arm in again, even if it's already there
+  matchloadPushLeft = matchloadPushTime;
+  driverSwing = false;
+  matchloadAbove = 0;
+  liftState = next;
+}
+
+void Lift::set(LiftState state) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  transition(state);
+}
+
+void Lift::setLevel(LiftState level, bool back) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  if (level == LEVEL_2 || level == LEVEL_3) this->back = back;
+  transition(level);
+}
+
+void Lift::setHeight(double height) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  transition(CUSTOM_HEIGHT);
+  customHeight = std::clamp(height, MIN_POSITION, MAX_POSITION);
+}
+
+void Lift::setPivot(double angle) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  pivotManualTarget = angle;
+  pivotManual = true;
+}
+
+void Lift::raw(int direction) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  if (direction == 0) {
+    if (liftState == RAW_UP || liftState == RAW_DOWN) transition(RAW_HOLD);
+    return;
+  }
+  rawMs = pros::millis();
+  LiftState want = direction > 0 ? RAW_UP : RAW_DOWN;
+  if (liftState != want) transition(want);
+}
+
+void Lift::levelUp() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  // MATCHLOADING, FLOORPIN and LOADING are picked on their own - up from any of them is LEVEL_1
+  LiftState current = lastLevel;
+  if (current == LEVEL_5) return;
+  LiftState next = current < LEVEL_1 ? LEVEL_1 : static_cast<LiftState>(current + 1);
+  if (next >= LEVEL_2) back = true;  // the buttons only reach the front at LEVEL_1 - the toggle gets the rest
+  transition(next);
+}
+
+void Lift::levelDown() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  LiftState current = lastLevel;
+  if (current <= LOADING) return;
+  LiftState next = static_cast<LiftState>(current - 1);
+  if (next >= LEVEL_2) back = true;
+  transition(next);  // LEVEL_1 goes to the front; below it is LOADING
+}
+
+void Lift::toggleFrontBack() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  if (liftState == HOMING || liftState == SCORE) return;  // don't cut either one short
+  LiftState current = lastLevel;
+  if (current <= LEVEL_1) {
+    back = true;  // nothing at or under LEVEL_1 is on the back - go to back LEVEL_2
+    transition(LEVEL_2);
+  } else if (back && current >= LEVEL_4) {
+    back = false;
+    transition(LEVEL_3);  // LEVEL_4-5 aren't on the front - the highest front level
+  } else {
+    back = !back;
+    transition(current);  // LEVEL_2 or LEVEL_3, other side
+  }
+}
+
+void Lift::home() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  if (liftState == HOMING) return;  // holding the button shouldn't restart it
+  homeTime = 0;
+  homeLoose = false;
+  loadedTime = 0;
+  transition(HOMING);
+}
+
+void Lift::score() { startScore(false); }
+
+void Lift::driverScore() { startScore(true); }
+
+void Lift::startScore(bool toZero) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  if (liftState == SCORE || liftState == HOMING) return;  // don't stack drops or cut homing short
+  // At zero there's no room to drop - just open the claw
+  if (targetHeightLocked() <= ZERO_HEIGHT + scoreTolerance) {
+    claw.set(true);
+    return;
+  }
+  scoreStart = liftSensor.get();
+  scorePhase = DROPPING;
+  scoreTime = 0;
+  scoreToZero = toZero;
+  transition(SCORE);
+}
+
+void Lift::matchloadDriver(double above) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  transition(MATCHLOADING);
+  matchloadAbove = above;
+  driverSwing = true;
+  driverPushTightLeft = driverPushTightTime;  // every press gets the tight tolerance again
+}
+
+bool Lift::waitUntilCompletion(int timeout, bool waitForArm) {
+  // Two frames, so the lift task has run since the last command and the arm's target is the new state's
+  pros::delay(2 * FRAME_MS);
+  for (int waited = 2 * FRAME_MS;; waited += FRAME_MS) {
+    {
+      std::lock_guard<pros::Mutex> lock(mtx);
+      double position = liftSensor.get();
+      double arm = armSensor.get();
+      double armAim = armTargetLocked();
+      bool running = liftState == SCORE || liftState == HOMING || (waitForArm && scoringAngleHold);
+      bool liftThere = std::abs(position - targetHeightLocked()) <= waitTolerance;
+      bool armThere = !waitForArm || std::abs(arm - armAim) <= pivotWaitTolerance;
+      if (!running && liftThere && armThere) return true;
+      if (waited >= timeout) {
+        printf("!! lift wait timed out after %d ms - lift %.0f (wants %.0f)  arm %.0f (wants %.0f)  %s\n", waited,
+               position, targetHeightLocked(), arm, armAim, stateName(liftState));
+        return false;
+      }
+    }
+    pros::delay(FRAME_MS);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lift - reads
+// ---------------------------------------------------------------------------
+
+double Lift::targetHeight() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  return targetHeightLocked();
+}
+
+double Lift::armTarget() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  return armTargetLocked();
+}
+
+double Lift::targetHeightLocked() const {
+  LiftState state = liftState;
+  if (state == MATCHLOADING) return MATCHLOADING_HEIGHT + matchloadAbove;
+  if (isPosition(state)) return levelHeight(state, back);
+  if (state == CUSTOM_HEIGHT) return customHeight;
+  return liftSensor.get();
+}
+
+double Lift::armTargetLocked() const {
+  return std::clamp(pivotManual ? pivotManualTarget : pivotTarget, PIVOT_MIN_ANGLE, PIVOT_MAX_ANGLE);
+}
+
+double Lift::scoreLow() const {
+  // Never under ZERO_HEIGHT - lower than the lift can go, DROPPING would sit out scoreMoveTimeout before letting go
+  return std::max(scoreStart - (scoreToZero ? driverScoreDrop : scoreDrop), ZERO_HEIGHT);
+}
+
+bool Lift::backScoring() const {
+  // Goes off level(), not the state, so it stays on through SCORE and the raw states after a back level
+  LiftState l = lastLevel;
+  return l == LEVEL_4 || l == LEVEL_5 || ((l == LEVEL_2 || l == LEVEL_3) && back);
+}
+
+double Lift::levelHeight(LiftState level, bool back) const {
+  switch (level) {
+    case LEVEL_1: return LEVEL_1_HEIGHT;
+    case LEVEL_2: return back ? BACK_LEVEL_2_HEIGHT : LEVEL_2_HEIGHT;
+    case LEVEL_3: return back ? BACK_LEVEL_3_HEIGHT : LEVEL_3_HEIGHT;
+    case LEVEL_4: return BACK_LEVEL_4_HEIGHT;
+    case LEVEL_5: return BACK_LEVEL_5_HEIGHT;
+    case MATCHLOADING: return MATCHLOADING_HEIGHT;
+    case FLOORPIN: return FLOORPIN_HEIGHT;
+    case LOADING: return LOADING_HEIGHT;
+    default: return ZERO_HEIGHT;
+  }
+}
+
+// No default - the compiler warns here if a state gets added without a name
+const char* Lift::stateName(LiftState state) {
+  switch (state) {
+    case ZERO: return "ZERO";
+    case MATCHLOADING: return "MATCHLOADING";
+    case FLOORPIN: return "FLOORPIN";
+    case LOADING: return "LOADING";
+    case LEVEL_1: return "LEVEL_1";
+    case LEVEL_2: return "LEVEL_2";
+    case LEVEL_3: return "LEVEL_3";
+    case LEVEL_4: return "LEVEL_4";
+    case LEVEL_5: return "LEVEL_5";
+    case RAW_UP: return "RAW_UP";
+    case RAW_DOWN: return "RAW_DOWN";
+    case RAW_HOLD: return "RAW_HOLD";
+    case HOMING: return "HOMING";
+    case SCORE: return "SCORE";
+    case CUSTOM_HEIGHT: return "CUSTOM_HEIGHT";
+  }
+  return "?";
+}
