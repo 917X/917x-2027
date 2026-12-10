@@ -1,0 +1,114 @@
+#include "rw-config.h"
+
+// ============================================================================
+// DEVICES
+// RW uses the drive and sensor devices by name (rw/devices.h): keep the names, change the ports.
+// A negative port reverses the device.
+// ============================================================================
+
+pros::Controller controller_1(pros::E_CONTROLLER_MASTER);
+
+// Drive: front, middle, back. RW reads the encoder of the first motor in each group
+pros::MotorGroup left_chassis({7, 6, -5}, pros::MotorGearset::blue);
+pros::MotorGroup right_chassis({-8, -9, 20}, pros::MotorGearset::blue);
+
+pros::Imu inertial_sensor(10);
+
+pros::Rotation horizontal_tracker(-21);
+pros::Rotation vertical_tracker(1);  // not on the robot, free port
+
+pros::Distance front_sensor(4);
+pros::Distance left_sensor(13);
+pros::Distance right_sensor(16);  // not on the robot, free port
+pros::Distance back_sensor(14);
+
+// Mechanisms
+pros::Motor intakeMotor(-19);
+pros::MotorGroup liftMotors({-18, 2});  // 2 is only plugged in sometimes; make it -2 if it fights -18
+pros::Rotation liftRotation(17);
+pros::Motor pivotMotor(-11);       // PLACEHOLDER
+pros::Rotation pivotRotation(15);  // PLACEHOLDER
+pros::Motor toggleMotor(3);        // PLACEHOLDER
+pros::adi::DigitalOut claw('H');   // true = open
+pros::Distance clawDistance(12);
+
+// ============================================================================
+// ROBOT
+// ============================================================================
+
+double distance_between_wheels = 10.5;                   // track width (in)
+double wheel_distance_in = (36.0 / 48.0) * 2.75 * M_PI;  // gear ratio * wheel diameter * pi
+double drive_motor_rpm = 600;                            // blue cartridge
+
+// Tracking wheels
+bool using_horizontal_tracker = true;
+bool using_vertical_tracker = false;
+double horizontal_tracker_dist_from_center = 2.0;  // in, + = behind center
+double horizontal_tracker_diameter = 2.0;
+double vertical_tracker_dist_from_center = 0;      // in, + = right of center
+double vertical_tracker_diameter = 2.75;
+
+// Distance sensor face positions from the robot's center (in): X + = right, Y + = forward.
+// Sideways offsets are 0 until measured
+double front_sensor_offsetX = 0.0;
+double front_sensor_offsetY = 4.75;
+double left_sensor_offsetX = -5.5;
+double left_sensor_offsetY = 0.0;
+double right_sensor_offsetX = 0.0;
+double right_sensor_offsetY = 0.0;
+double back_sensor_offsetX = 0.0;
+double back_sensor_offsetY = -4.25;
+
+// ============================================================================
+// PID
+// ============================================================================
+
+double distance_kp = 1.1, distance_ki = 0.1, distance_kd = 7;
+double turn_kp = 0.3, turn_ki = 0, turn_kd = 2.5;
+double heading_correction_kp = 0.6, heading_correction_ki = 0, heading_correction_kd = 4;
+
+bool heading_correction = true;  // hold heading while stationary
+bool dir_change_start = true;    // true = smoother, false = faster
+bool dir_change_end = true;
+double min_output = 10;          // min volts while chaining motions
+
+// Max voltage change per 10 ms
+double max_slew_accel_fwd = 24;
+double max_slew_decel_fwd = 24;
+double max_slew_accel_rev = 24;
+double max_slew_decel_rev = 24;
+
+double chase_power = 2;  // boomerang: lower = less drift, higher = faster
+
+// ============================================================================
+// OPTIONAL
+// ============================================================================
+
+double imu_scale = 1.0;       // heading multiplier, find with measureImuScale()
+double stall_exit_msec = 0;   // end a stuck motion after this long, 0 = off
+
+// Distance resets
+double distance_reset_max_angle = 30;     // deg
+double distance_reset_max_jump = 0;       // in, 0 = off
+double distance_reset_corner_margin = 0;  // in, 0 = off
+double distance_sensor_scale = 1.0;       // reading multiplier
+
+// MCL
+int mcl_particles = 200;
+double mcl_max_range = 60;               // in
+double distance_sensor_delay_msec = 40;
+
+// Motion profiles and path following. kV and kA at 0 = estimated, or measure with measureDriveFeedforward()
+double drive_kS = 0.5;                  // V
+double drive_kV = 0;                    // V per in/s
+double drive_kA = 0;                    // V per in/s^2
+double profile_max_speed = 0;           // in/s, 0 = 80% of top speed
+double profile_max_accel = 100;         // in/s^2
+double profile_turn_speed = 360;        // deg/s
+double profile_turn_accel = 1200;       // deg/s^2
+double path_lookahead = 12;             // in
+double path_max_lateral_accel = 120;    // in/s^2
+
+// Driver
+double driver_curve = 0;     // 0 = linear
+double driver_deadband = 3;  // percent

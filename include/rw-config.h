@@ -1,0 +1,24 @@
+#pragma once
+#include "rw/api.h"
+#include "pros/adi.hpp"
+
+// Your own devices (besides the ones RW uses, which are in rw/devices.h), defined in src/rw-config.cpp
+extern pros::Motor intakeMotor;
+extern pros::MotorGroup liftMotors;
+extern pros::Rotation liftRotation;
+extern pros::Motor pivotMotor;
+extern pros::Rotation pivotRotation;
+extern pros::Motor toggleMotor;
+extern pros::adi::DigitalOut claw;
+extern pros::Distance clawDistance;
+
+// Your autonomous routines (src/rw-autons.cpp). Add each one to the selector in src/rw-user.cpp
+void exampleAuton();
+void exampleAuton2();
+void pathExample();
+void profiledExample();
+
+// Called from src/main.cpp (src/rw-user.cpp)
+void runPreAutonomous();
+void runAutonomous();
+void runDriver();

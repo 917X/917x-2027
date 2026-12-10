@@ -15,5 +15,3 @@ temp.log
 temp.errors
 *.ini
 .d/
-# Runs copied off the SD card by tools/runviewer.py (about 450 KB each) and their notes
-logs/
