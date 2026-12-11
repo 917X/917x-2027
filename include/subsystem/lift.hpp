@@ -17,8 +17,9 @@
 class BackedSensor {
  public:
   // keepTolerance: back from a dropout within this of the motor's value means it kept its count - the offset stays.
-  // maxJump: a reading that moves more than this in one frame is the sensor resetting, not the mechanism moving
-  BackedSensor(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump);
+  // maxJump: a reading that moves more than this in one frame is the sensor resetting, not the mechanism moving.
+  // simScale: simulator only, which has no mechanism sensors - sensor degrees per motor degree there
+  BackedSensor(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump, double simScale);
   void zero(double motorDeg);             // where the sensor reads now becomes 0.  motorDeg: the motor's position now
   void update(double motorDeg);           // once per frame.  motorDeg is PROS_ERR_F when the motor's unplugged
   double get() const { return value; }    // degrees from where zero() was called
@@ -26,6 +27,7 @@ class BackedSensor {
 
  private:
   void goOut(const char* why);
+  int32_t read(double motorDeg);  // the sensor, in centidegrees.  PROS_ERR when it's out
 
   static constexpr double learnMotorDeg = 180;  // the motor turns this far from the anchor before the ratio is used
   static constexpr int restoreFrames = 5;       // 50 ms of steady readings before a sensor back from a dropout is used
@@ -34,6 +36,7 @@ class BackedSensor {
   const char* name;
   double keepTolerance;
   double maxJump;
+  double simScale;
   std::atomic<double> value{0};  // read from other tasks - the rest only from the lift task
   std::atomic<bool> isKnown{true};
   double offset = 0;  // value = reading + offset while the sensor's working

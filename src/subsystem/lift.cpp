@@ -20,12 +20,23 @@ bool isLevel(Lift::LiftState s) { return s >= Lift::LEVEL_1 && s <= Lift::LEVEL_
 // BackedSensor
 // ---------------------------------------------------------------------------
 
-BackedSensor::BackedSensor(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump)
-    : sensor(sensor), name(name), keepTolerance(keepTolerance), maxJump(maxJump) {}
+BackedSensor::BackedSensor(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump,
+                           double simScale)
+    : sensor(sensor), name(name), keepTolerance(keepTolerance), maxJump(maxJump), simScale(simScale) {}
+
+int32_t BackedSensor::read(double motorDeg) {
+#ifdef RW_SIM_PROS
+  // The simulator only gives rotation sensors values for tracking wheels - follow the motor instead
+  return std::isfinite(motorDeg) ? static_cast<int32_t>(std::lround(motorDeg * simScale * 100)) : PROS_ERR;
+#else
+  (void)motorDeg;
+  return sensor.get_position();
+#endif
+}
 
 void BackedSensor::zero(double motorDeg) {
   // Zeroes off the reading instead of reset_position(), which can still read the old count for a frame
-  int32_t raw = sensor.get_position();
+  int32_t raw = read(motorDeg);
   value = 0;
   anchorValue = 0;
   anchorMotor = motorDeg;
@@ -57,7 +68,7 @@ void BackedSensor::goOut(const char* why) {
 
 void BackedSensor::update(double motorDeg) {
   bool motorOk = std::isfinite(motorDeg);  // PROS_ERR_F is infinity
-  int32_t raw = sensor.get_position();
+  int32_t raw = read(motorDeg);
   bool readingOk = raw != PROS_ERR;
   double reading = raw / 100.0;
 
@@ -127,8 +138,11 @@ Lift::Lift(pros::MotorGroup& liftMotors, pros::Rotation& liftRotation, pros::Mot
     : liftMotors(liftMotors),
       pivotMotor(pivotMotor),
       claw(claw),
-      liftSensor(liftRotation, "lift rot", 15, 200),  // the lift moves well under 200 degrees in 10 ms
-      armSensor(pivotRotation, "arm rot", 3, 60) {}
+      // The lift moves well under 200 degrees in 10 ms.  simScale: sensor degrees per simulator motor degree, fit to
+      // run 329 - the lift peaks ~3400 deg/s; the arm swings to MATCHLOADING at 40 power in 0.5-0.7 s and to a back
+      // level in 0.65-1.1 s (much faster than its motor rpm and the simulator's 200 rpm motors give)
+      liftSensor(liftRotation, "lift rot", 15, 200, 3.1),
+      armSensor(pivotRotation, "arm rot", 3, 60, 0.8) {}
 
 void Lift::liftControl() {
   {

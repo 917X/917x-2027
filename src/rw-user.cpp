@@ -135,6 +135,7 @@ void runPreAutonomous() {
   // startMcl();
 
   // Autonomous routines for the selector, in the order they appear on the Brain screen
+  addRoutine("Skills", skills);
   addRoutine("Tuning Test", exampleAuton);
   addRoutine("Odom Test", exampleAuton2);
   addRoutine("Path Example", pathExample);

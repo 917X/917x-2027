@@ -79,6 +79,12 @@ struct Anchor {
 
 const Telemetry::Limits& lim() { return telemetry.limits; }
 
+#ifdef RW_SIM_PROS
+constexpr bool REAL_SENSORS = false;  // the simulator's lift and arm "sensors" follow their motors - nothing to check
+#else
+constexpr bool REAL_SENSORS = true;
+#endif
+
 bool ok(double v) { return std::isfinite(v) && std::abs(v) < 1e6; }  // PROS_ERR_F is infinity, PROS_ERR is 2^31
 
 double rotationDeg(pros::Rotation& sensor) {
@@ -248,7 +254,7 @@ void checkLift(int dt, uint32_t now) {
   }
 
   // The motor turns but the sensor doesn't - everything the lift does goes off the sensor, so this is bad
-  bool turning = s != Lift::HOMING && ok(rpm) && std::abs(rpm) > 30;
+  bool turning = REAL_SENSORS && s != Lift::HOMING && ok(rpm) && std::abs(rpm) > 30;
   if (!turning) liftSensorStill.reset();
   bool blind = turning && liftSensorStill.held(sensorPos, 3, dt) >= 300;
   if (liftSensor.update(blind, 0, dt, now) == Watch::STARTED)
@@ -284,7 +290,7 @@ void checkArm(int dt, uint32_t now) {
       break;
   }
 
-  bool turning = ok(rpm) && std::abs(rpm) > 30;
+  bool turning = REAL_SENSORS && ok(rpm) && std::abs(rpm) > 30;
   if (!turning) armSensorStill.reset();
   bool blind = turning && armSensorStill.held(sensorPos, 2, dt) >= 300;
   if (armSensor.update(blind, 0, dt, now) == Watch::STARTED)

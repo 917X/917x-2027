@@ -18,7 +18,8 @@ extern pros::Distance clawDistance;
 extern Lift lift;
 extern Claw claw;
 
-// Your autonomous routines (src/rw-autons.cpp). Add each one to the selector in src/rw-user.cpp
+// Your autonomous routines (src/rw-autons.cpp, src/skills.cpp). Add each one to the selector in src/rw-user.cpp
+void skills();
 void exampleAuton();
 void exampleAuton2();
 void pathExample();
