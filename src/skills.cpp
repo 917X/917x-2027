@@ -56,15 +56,16 @@ constexpr double PARK_BACK_IN = 52;
 // Speeds (volts) and timing
 // ---------------------------------------------------------------------------
 constexpr double CURVE_V = 10;      // curves between the goals and the loader, and the fast part of the straights after
-constexpr double DRIVE_V = 9;       // straight runs and in-place turns in the opening
+constexpr double DRIVE_V = 12;      // straight runs and in-place turns in the opening
 // Contact speeds - the last SLOW_IN before the loader, a goal or a pin.  The rest of each straight is at CURVE_V or
 // DRIVE_V, so the robot hits things exactly as hard as before and only gets there sooner
 constexpr double LOADER_V = 4.5;    // into the loader.  Old code: 40 of 127 (3.8 V)
 constexpr double BACK_IN_V = 5.5;   // back into a goal.  Old code: 50 of 127 (4.7 V) for the last 12 in
 constexpr double FRONT_V = 4.5;     // setting a pin from the front.  Old code: 40 of 127 (3.8 V) for the last 8 in
 constexpr double PIN_V = 6.5;       // onto a ground pin - the claw autoclose was tuned at the old 70 of 127 (6.6 V)
-constexpr double SLOW_IN = 5;       // slows from 8-9 V in under 2 in - the rest is margin.  The loader's ~3 in longer:
-                                    // the curve onto the lane hands off ~3 in early
+constexpr double LEVEL1_V = 8;      // into goal 1's front scoring LEVEL_1.  Old code: 85 of 127 (8 V) the whole way
+constexpr double SLOW_IN = 3;       // slows from 10-12 V in under 2 in.  The loader's ~3 in longer: the curve onto the
+                                    // lane hands off ~3 in early
 constexpr double DLEAD = 0.55;
 constexpr double SKILLS_MIN_OUTPUT = 5;  // chained motions hand off at this - the template's 10 overshoots the slow straights
 
@@ -433,7 +434,8 @@ void opening() {
   pros::delay(GRIP_MS);
   lift.set(Lift::LEVEL_1);
   turnToPoint(PIN1_SCORE_AIM.x, PIN1_SCORE_AIM.y, 1, 1200);  // the lift's still going up - the turn covers it
-  driveTo(PIN1_SCORE_IN, 2000, true, DRIVE_V);
+  driveTo(PIN1_SCORE_IN - SLOW_IN, 2000, false, DRIVE_V);
+  driveTo(SLOW_IN, 1000, true, LEVEL1_V);
   lift.score();
   liftWait("score LEVEL_1", 1000);
 
