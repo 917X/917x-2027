@@ -55,7 +55,7 @@ constexpr double PARK_BACK_IN = 52;
 // ---------------------------------------------------------------------------
 // Speeds (volts) and timing
 // ---------------------------------------------------------------------------
-constexpr double CURVE_V = 8;       // curves between the goals and the loader, and the fast part of the straights after
+constexpr double CURVE_V = 10;      // curves between the goals and the loader, and the fast part of the straights after
 constexpr double DRIVE_V = 9;       // straight runs and in-place turns in the opening
 // Contact speeds - the last SLOW_IN before the loader, a goal or a pin.  The rest of each straight is at CURVE_V or
 // DRIVE_V, so the robot hits things exactly as hard as before and only gets there sooner
