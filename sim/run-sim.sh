@@ -8,8 +8,8 @@ cd "$(dirname "$0")/.."
 mkdir -p sim/build sim/out/sdcard
 
 if [ -f project.pros ]; then
-  # A PROS project: your src/ files and RW's code (sim/rw/, since firmware/RW-Template.a only runs on
-  # the robot). Your include/ folder is copied to sim/build/include without PROS's own headers, and each
+  # A PROS project: your src/ files and RW's code (src/rw/, the same files the robot build compiles).
+  # Your include/ folder is copied to sim/build/include without PROS's own headers, and each
   # of those is replaced with one that includes the simulator's stand-in, sim/pros/pros-sim.h
   rm -rf sim/build/include sim/build/pros
   mkdir -p sim/build/include sim/build/pros/pros
@@ -28,7 +28,7 @@ if [ -f project.pros ]; then
   done
   SOURCES=$(find src -name '*.cpp' ! -path 'src/rw/*' | sort)
   "$CXX" -std=gnu++20 -O2 -w $CXXFLAGS -DRW_SIM_PROS -I sim/build/include -I sim/build/include/rw -I sim/build/pros -I sim/pros -I sim \
-    $SOURCES sim/rw/*.cpp sim/sim-engine.cpp sim/sim-main.cpp -o sim/build/rw-sim -pthread
+    $SOURCES src/rw/*.cpp sim/sim-engine.cpp sim/sim-main.cpp -o sim/build/rw-sim -pthread
 else
   # Everything the robot runs, except src/vexcode/main.cpp (the simulator has its own main)
   SOURCES=""

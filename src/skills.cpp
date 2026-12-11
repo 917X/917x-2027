@@ -179,18 +179,6 @@ void backIntoGoal(Pose goal) {
   driveUntilStopped(-std::hypot(aim.x - x_pos, aim.y - y_pos), BACK_IN_V, true);
 }
 
-// Forward to (x, y) steering at it: fastVolts, then slowVolts for the last SLOW_IN.  For short legs with no heading
-// to finish on (the ground pins) - moveToPoint stops steering 8 in out, so a fast leg that ends close loses the
-// steering for the rest.  Where the heading at the end matters, curve to SLOW_IN out instead
-void moveFastThenSlow(double x, double y, double fastVolts, double slowVolts) {
-  double d = std::hypot(x - x_pos, y - y_pos);
-  if (d > SLOW_IN + 1) {
-    double k = (d - SLOW_IN) / d;
-    moveToPoint(x_pos + (x - x_pos) * k, y_pos + (y - y_pos) * k, 1, 2000, false, fastVolts);
-  }
-  moveToPoint(x, y, 1, 2000, true, slowVolts);
-}
-
 // Into the loader from wherever the curve handed off, in three chained stages: a boomerang onto the lane square to
 // the loader at CURVE_V to SLOW_IN out, the same at LOADER_V to just past contact (it keeps steering onto the lane -
 // the fast stage can be only a few inches), then straight in holding 180 for what's left (RW's boomerang hands off
@@ -429,7 +417,7 @@ void opening() {
   lift.matchloadDriver();
   backOffToward(PIN1.x, PIN1.y);
   claw.autocloseAt(PIN1.x, PIN1.y, PIN_TIMEOUT_MS, 1.5);
-  moveFastThenSlow(PIN1.x, PIN1.y, DRIVE_V, PIN_V);
+  moveToPointSlowdown(PIN1.x, PIN1.y, 1, 2000, SLOW_IN, DRIVE_V, PIN_V);
   while (claw.waiting()) pros::delay(10);
   pros::delay(GRIP_MS);
   lift.set(Lift::LEVEL_1);
@@ -446,7 +434,7 @@ void opening() {
   claw.open();
   turnToPoint(PIN2_TURN.x, PIN2_TURN.y, 1, 1000);
   claw.autocloseAt(PIN2.x, PIN2.y, PIN_TIMEOUT_MS, 1.5);
-  moveFastThenSlow(PIN2.x, PIN2.y, DRIVE_V, PIN_V);
+  moveToPointSlowdown(PIN2.x, PIN2.y, 1, 2000, SLOW_IN, DRIVE_V, PIN_V);
   while (claw.waiting()) pros::delay(10);
   pros::delay(GRIP_MS);
   lift.set(Lift::LEVEL_2);

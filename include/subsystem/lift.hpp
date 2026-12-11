@@ -14,12 +14,12 @@
 // learns how far it turns per motor degree.  While it's out (PROS_ERR, or a jump further in one frame than the
 // mechanism can move), the motor stands in.  Once it has read steadily for restoreFrames, an offset puts it back on
 // the value the motor tracked - or, with no ratio learned yet or the motor out too, on the last value it had.
-class BackedSensor {
+class RotationWithBackup {
  public:
   // keepTolerance: back from a dropout within this of the motor's value means it kept its count - the offset stays.
   // maxJump: a reading that moves more than this in one frame is the sensor resetting, not the mechanism moving.
   // simScale: simulator only, which has no mechanism sensors - sensor degrees per motor degree there
-  BackedSensor(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump, double simScale);
+  RotationWithBackup(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump, double simScale);
   void zero(double motorDeg);             // where the sensor reads now becomes 0.  motorDeg: the motor's position now
   void update(double motorDeg);           // once per frame.  motorDeg is PROS_ERR_F when the motor's unplugged
   double get() const { return value; }    // degrees from where zero() was called
@@ -212,8 +212,8 @@ class Lift {
   pros::Motor& pivotMotor;
   Piston& claw;  // true is open
   // Read the lift and arm through these, not the rotation sensors - they ride through a sensor dropping out
-  BackedSensor liftSensor;
-  BackedSensor armSensor;
+  RotationWithBackup liftSensor;
+  RotationWithBackup armSensor;
   pros::Mutex mtx;  // held by every command and by each frame of the lift task
 
   std::atomic<LiftState> liftState{ZERO};

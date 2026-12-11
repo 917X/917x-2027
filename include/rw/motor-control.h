@@ -83,6 +83,8 @@ void trackXOdomWheel();
 void trackYOdomWheel();
 void turnToPoint(double x, double y, int dir, double time_limit_msec);
 void moveToPoint(double x, double y, int dir, double time_limit_msec, bool exit = true, double max_output = 12, bool overturn = false);
+// 917X addition, not part of RW-Template: moveToPoint at max_output, then at slow_output for the last slow_distance_in
+void moveToPointSlowdown(double x, double y, int dir, double time_limit_msec, double slow_distance_in, double max_output, double slow_output);
 void boomerang(double x, double y, int dir, double a, double dlead, double time_limit_msec, bool exit = true, double max_output = 12, bool overturn = false);
 
 // Holonomic drives (X-drive, mecanum) and H-drives, in src/holonomic.cpp. Set one up with

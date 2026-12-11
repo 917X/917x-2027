@@ -1290,6 +1290,31 @@ void moveToPoint(double x, double y, int dir, double time_limit_msec, bool exit,
 }
 
 /*
+ * moveToPointSlowdown  (917X addition, not part of RW-Template)
+ * moveToPoint in two parts: at max_output to slow_distance_in short of the target point without
+ * stopping, then at slow_output to the point. On a move shorter than slow_distance_in + 1 in, only
+ * the slow part runs.
+ * Each part is a moveToPoint, which stops steering 8 in from where it ends. So the robot drives the
+ * last 8 in + slow_distance_in without steering (all of a shorter move). Where the heading at the
+ * end matters, use boomerang to slow_distance_in short of the target instead.
+ * - x, y: Coordinates of the target point.
+ * - dir: Direction to move in (1 for forward, -1 for backward).
+ * - time_limit_msec: Maximum time allowed for each of the two parts (in milliseconds).
+ * - slow_distance_in: How far from the target point the slow part starts (in inches).
+ * - max_output: Maximum voltage output to motors before the slow part.
+ * - slow_output: Maximum voltage output to motors in the slow part.
+ */
+void moveToPointSlowdown(double x, double y, int dir, double time_limit_msec, double slow_distance_in, double max_output, double slow_output) {
+  double distance = hypot(x - x_pos, y - y_pos);
+  if(distance > slow_distance_in + 1) {
+    // The point on the way to the target that is slow_distance_in short of it
+    double fraction = (distance - slow_distance_in) / distance;
+    moveToPoint(x_pos + (x - x_pos) * fraction, y_pos + (y - y_pos) * fraction, dir, time_limit_msec, false, max_output);
+  }
+  moveToPoint(x, y, dir, time_limit_msec, true, slow_output);
+}
+
+/*
  * boomerang
  * Drives the robot in a boomerang-shaped path to a target point.
  * - x, y: Coordinates of the target point.

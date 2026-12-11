@@ -17,14 +17,14 @@ bool isLevel(Lift::LiftState s) { return s >= Lift::LEVEL_1 && s <= Lift::LEVEL_
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// BackedSensor
+// RotationWithBackup
 // ---------------------------------------------------------------------------
 
-BackedSensor::BackedSensor(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump,
+RotationWithBackup::RotationWithBackup(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump,
                            double simScale)
     : sensor(sensor), name(name), keepTolerance(keepTolerance), maxJump(maxJump), simScale(simScale) {}
 
-int32_t BackedSensor::read(double motorDeg) {
+int32_t RotationWithBackup::read(double motorDeg) {
 #ifdef RW_SIM_PROS
   // The simulator only gives rotation sensors values for tracking wheels - follow the motor instead
   return std::isfinite(motorDeg) ? static_cast<int32_t>(std::lround(motorDeg * simScale * 100)) : PROS_ERR;
@@ -34,7 +34,7 @@ int32_t BackedSensor::read(double motorDeg) {
 #endif
 }
 
-void BackedSensor::zero(double motorDeg) {
+void RotationWithBackup::zero(double motorDeg) {
   // Zeroes off the reading instead of reset_position(), which can still read the old count for a frame
   int32_t raw = read(motorDeg);
   value = 0;
@@ -55,7 +55,7 @@ void BackedSensor::zero(double motorDeg) {
   isKnown = true;
 }
 
-void BackedSensor::goOut(const char* why) {
+void RotationWithBackup::goOut(const char* why) {
   out = true;
   lostValue = value;
   lostMotor = lastMotor;  // from the last good frame - PROS_ERR_F if the motor was out then too
@@ -66,7 +66,7 @@ void BackedSensor::goOut(const char* why) {
                   isKnown ? "going off its motor" : "stopped, it hasn't moved enough to learn its motor");
 }
 
-void BackedSensor::update(double motorDeg) {
+void RotationWithBackup::update(double motorDeg) {
   bool motorOk = std::isfinite(motorDeg);  // PROS_ERR_F is infinity
   int32_t raw = read(motorDeg);
   bool readingOk = raw != PROS_ERR;
