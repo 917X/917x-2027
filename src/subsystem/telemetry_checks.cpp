@@ -114,7 +114,9 @@ struct Side {
   std::vector<DriveMotor> info;
 };
 Side driveL{left_chassis, 'L', {}}, driveR{right_chassis, 'R', {}};
-Watch driveStalled;
+Watch driveStalled, vTrackStillWatch, vTrackRevWatch;
+Anchor vTrackStill;
+double vTrackLastDeg = NAN;
 
 void checkSide(Side& side, int dt, uint32_t now) {
   if (side.info.empty()) {  // first run - the ports come from the motor group
@@ -205,14 +207,31 @@ void checkDrive(int dt, uint32_t now, char mode) {
     case Watch::NONE:
       break;
   }
+
+  // Vertical tracking wheel sanity checks while driving straight
+  if (REAL_SENSORS && using_vertical_tracker) {
+    double vl = left_chassis.get_actual_velocity(0), vr = right_chassis.get_actual_velocity(0);
+    double vDeg = rotationDeg(vertical_tracker);
+    bool drivingStraight = ok(vl) && ok(vr) && std::abs(vl) > 50 && std::abs(vr) > 50 && (vl > 0) == (vr > 0);
+    if (!drivingStraight) vTrackStill.reset();
+    bool blind = drivingStraight && vTrackStill.held(vDeg, 2, dt) >= 400;
+    if (vTrackStillWatch.update(blind, 0, dt, now) == Watch::STARTED)
+      alert(true, "vertical tracker not moving while driving - sensor loose or wheel lifted?");
+
+    double dDeg = std::isfinite(vDeg) && std::isfinite(vTrackLastDeg) ? (vDeg - vTrackLastDeg) : 0;
+    bool reversed = drivingStraight && std::abs(dDeg) > 1.0 && ((vl > 0) != (dDeg > 0));
+    if (vTrackRevWatch.update(reversed, 300, dt, now) == Watch::STARTED)
+      alert(true, "vertical tracker moving opposite to drive - flip its sign in rw-config.cpp");
+    vTrackLastDeg = vDeg;
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Lift and arm
 // ---------------------------------------------------------------------------
 
-Anchor liftStill, liftSensorStill, armStill, armSensorStill;
-Watch liftStuck, liftSensor, liftFight, armStuck, armSensor;
+Anchor liftStill, liftSensorStill, armStill;
+Watch liftStuck, liftSensor, liftFight, armStuck, armFight;
 double liftLastTarget = NAN, armLastTarget = NAN;
 
 // How long the reading has sat still while cond holds.  Starts over when cond drops or the target changes,
@@ -229,7 +248,7 @@ int stillFor(Anchor& a, bool cond, double pos, double tol, double target, double
   return a.held(pos, tol, dt);
 }
 
-bool hasTarget(Lift::LiftState s) { return s <= Lift::LEVEL_5 || s == Lift::CUSTOM_HEIGHT; }
+bool hasTarget(Lift::LiftState s) { return s <= Lift::LEVEL_6 || s == Lift::CUSTOM_HEIGHT; }
 
 void checkLift(int dt, uint32_t now) {
   Lift::LiftState s = lift.state();
@@ -272,16 +291,14 @@ void checkLift(int dt, uint32_t now) {
 
 void checkArm(int dt, uint32_t now) {
   double pos = lift.armAngle();
-  double sensorPos = rotationDeg(pivotRotation);  // the sensor itself - NAN while it's out
   double target = lift.armTarget();
-  double rpm = pivotMotor.get_actual_velocity();
 
   bool far = std::isfinite(pos) && std::abs(pos - target) > lim().armStuckDeg;
   bool stuck = stillFor(armStill, far, pos, 2, target, armLastTarget, dt) >= lim().liftStuckMs;
   switch (armStuck.update(stuck, 0, dt, now)) {
     case Watch::STARTED:
       alert(false, "arm stuck at %.0f, wants %.0f - %ld mA", pos, target,
-            static_cast<long>(pivotMotor.get_current_draw()));
+            static_cast<long>(pivotMotors.get_current_draw()));
       break;
     case Watch::ENDED:
       telemetry.log("LIFT", "arm unstuck after %.1f s", armStuck.seconds(now));
@@ -290,11 +307,14 @@ void checkArm(int dt, uint32_t now) {
       break;
   }
 
-  bool turning = REAL_SENSORS && ok(rpm) && std::abs(rpm) > 30;
-  if (!turning) armSensorStill.reset();
-  bool blind = turning && armSensorStill.held(sensorPos, 2, dt) >= 300;
-  if (armSensor.update(blind, 0, dt, now) == Watch::STARTED)
-    alert(true, "arm motor turning (%.0f rpm) but arm rot isn't moving - sensor loose?", rpm);
+  // Both arm motors should turn the same way
+  if (pivotMotors.size() >= 2) {
+    double v0 = pivotMotors.get_actual_velocity(0), v1 = pivotMotors.get_actual_velocity(1);
+    bool fight = ok(v0) && ok(v1) && std::abs(v0) > 15 && std::abs(v1) > 15 && (v0 > 0) != (v1 > 0);
+    if (armFight.update(fight, 200, dt, now) == Watch::STARTED)
+      alert(true, "arm motors turning opposite ways (%.0f, %.0f rpm) - flip the second one's sign in rw-config.cpp",
+            v0, v1);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -402,7 +422,7 @@ void telemetry_internal::checksRun(uint32_t now, int dtMs, char mode) {
   static char lastMode = 0;
   if (mode != lastMode) {  // nothing moved while disabled - start the "hasn't moved" timers over
     lastMode = mode;
-    for (Anchor* a : {&liftStill, &liftSensorStill, &armStill, &armSensorStill}) a->reset();
+    for (Anchor* a : {&liftStill, &liftSensorStill, &armStill, &vTrackStill}) a->reset();
   }
   // Disabled, nothing moves no matter what the code asks for - the mechanism checks would all go off
   if (mode != 'X') {

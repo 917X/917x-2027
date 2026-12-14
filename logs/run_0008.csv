@@ -1,0 +1,6 @@
+type,t,mode,msg,x,y,theta,track,vl,vr,dmode,err1,err2,lift_state,side,lift,lift_tgt,arm,arm_tgt,claw,claw_mm,lift_ma,arm_ma,drive_ma_l,drive_ma_r,joy_ly,joy_rx,batt,batt_mv,t_drive,t_lift,t_arm,batt_ma,lift_rpm,arm_rpm,ctrl
+MODE,2551,D,"program start  run 8  battery 70%  12991 mV",0.00,0.00,-0.00
+ALERT,2551,D,"missing at start: dist B (14)",0.00,0.00,-0.00
+DEV,2551,D,"not plugged in (fine): intake (19)",0.00,0.00,-0.00
+MODE,2596,D,"DRIVER START  battery 70%",0.00,0.00,-0.00
+S,2596,D,"",0.00,0.00,-0.00,0.00,0,-0,OFF,nan,nan,ZERO,F,0.0,0.0,0.0,0.0,0,10,0,164,0,166,0,0,70,12991,35,35,30,1122,-0,-0,0

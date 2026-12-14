@@ -41,7 +41,7 @@ constexpr int STOPPED_MS = 60;             // slower than MOVING_RPM for this lo
 constexpr size_t MAX_BUFFER = 256 * 1024;  // if the SD card stops taking writes, stop holding lines past this
 
 const char* HEADER =
-    "type,t,mode,msg,x,y,theta,track,vl,vr,motion,hdg_tgt,speed,"
+    "type,t,mode,msg,x,y,theta,track,vtrack,vl,vr,motion,hdg_tgt,speed,"
     "lift_state,side,lift,lift_tgt,arm,arm_tgt,claw,claw_mm,lift_ma,arm_ma,drive_ma_l,drive_ma_r,"
     "joy_ly,joy_rx,batt,batt_mv,t_drive,t_lift,t_arm,batt_ma,lift_rpm,arm_rpm,ctrl,jolt,pitch,roll,"
     "drive_lim,lift_lim,arm_lim,temp_lim\n";
@@ -105,7 +105,6 @@ std::atomic<uint32_t> driverStartMs{0};
 std::atomic<int> stepCount{0};
 std::atomic<int> scoreCount{0};
 std::atomic<bool> flushNow{false};  // write to the SD card on the next loop instead of waiting for flushMs
-std::atomic<bool> rumblePending{false};
 
 // ---------------------------------------------------------------------------
 // Only the telemetry task touches these
@@ -128,6 +127,7 @@ bool sdFailed = false;
 char lastMode = 0;  // 0 so the first loop logs which mode it started in
 Lift::LiftState lastLift = Lift::ZERO;
 bool lastBack = false;
+bool lastTop = false;
 bool liftArrived = true;
 uint32_t liftSetMs = 0;
 uint32_t lastScoreMs = 0;
@@ -150,13 +150,21 @@ int nextLine = 0;
 double clean(double v) { return std::isfinite(v) ? v : NAN; }
 double clean(int32_t v) { return v == PROS_ERR ? NAN : static_cast<double>(v); }  // PROS_ERR - unplugged
 
-bool sided(Lift::LiftState s) { return s == Lift::LEVEL_2 || s == Lift::LEVEL_3; }
-const char* sideText(Lift::LiftState s, bool back) { return sided(s) ? (back ? " back" : " front") : ""; }
-bool hasTarget(Lift::LiftState s) { return s <= Lift::LEVEL_5 || s == Lift::CUSTOM_HEIGHT; }
+bool sided(Lift::LiftState s) { return s >= Lift::LEVEL_1 && s <= Lift::LEVEL_6; }
+const char* sideText(Lift::LiftState s, bool back, bool top) {
+  if (!sided(s)) return "";
+  return back ? (top ? " back up" : " back down") : (top ? " front up" : " front down");
+}
+bool hasTarget(Lift::LiftState s) { return s <= Lift::LEVEL_6 || s == Lift::CUSTOM_HEIGHT; }
 
 double trackerInches() {
   double deg = clean(horizontal_tracker.get_position()) / 100.0;
   return deg * horizontal_tracker_diameter * M_PI / 360.0;
+}
+
+double verticalTrackerInches() {
+  double deg = clean(vertical_tracker.get_position()) / 100.0;
+  return deg * vertical_tracker_diameter * M_PI / 360.0;
 }
 
 void append(const char* line) {
@@ -283,14 +291,14 @@ void buildDevices() {
   addMotors("drive L", left_chassis, DRIVE_GROUP, false);
   addMotors("drive R", right_chassis, DRIVE_GROUP, false);
   addDevice("IMU", inertial_sensor.get_port(), IMU);
-  addDevice("tracker", horizontal_tracker.get_port(), ROTATION);
+  if (using_horizontal_tracker) addDevice("tracker H", horizontal_tracker.get_port(), ROTATION);
+  if (using_vertical_tracker) addDevice("tracker V", vertical_tracker.get_port(), ROTATION);
   addDevice("dist L", left_sensor.get_port(), DISTANCE);
   addDevice("dist F", front_sensor.get_port(), DISTANCE);
   addDevice("dist B", back_sensor.get_port(), DISTANCE);
   addMotors("lift ", liftMotors, LIFT_GROUP, true);  // the second one is only plugged in sometimes
   addDevice("lift rot", liftRotation.get_port(), ROTATION);
-  addDevice("arm", pivotMotor.get_port(), MOTOR, ARM_GROUP);
-  addDevice("arm rot", pivotRotation.get_port(), ROTATION);
+  addMotors("arm ", pivotMotors, ARM_GROUP, false);
   addDevice("toggle", toggleMotor.get_port(), MOTOR);
   addDevice("claw dist", clawDistance.get_port(), DISTANCE);
 #endif
@@ -388,20 +396,22 @@ void updateMode(uint32_t now) {
 void watchLift(uint32_t now) {
   Lift::LiftState s = lift.state();
   bool back = lift.isBack();
-  if (s != lastLift || (sided(s) && back != lastBack)) {
+  bool top = lift.isTop();
+  if (s != lastLift || (sided(s) && (back != lastBack || top != lastTop))) {
     if (s == Lift::SCORE) {
       char cycle[24] = "";
       if (lastScoreMs != 0) snprintf(cycle, sizeof(cycle), "  cycle %.1f s", (now - lastScoreMs) / 1000.0);
       Lift::LiftState from = lift.level();
       telemetry.log("SCORE", "score #%d from %s%s  lift %.0f%s", ++scoreCount, Lift::stateName(from),
-                    sideText(from, back), lift.height(), cycle);
+                    sideText(from, back, top), lift.height(), cycle);
       lastScoreMs = now;
     } else {
-      telemetry.log("LIFT", "%s%s -> %s%s", Lift::stateName(lastLift), sideText(lastLift, lastBack),
-                    Lift::stateName(s), sideText(s, back));
+      telemetry.log("LIFT", "%s%s -> %s%s", Lift::stateName(lastLift), sideText(lastLift, lastBack, lastTop),
+                    Lift::stateName(s), sideText(s, back, top));
     }
     lastLift = s;
     lastBack = back;
+    lastTop = top;
     liftSetMs = now;
     liftArrived = !hasTarget(s);
   }
@@ -410,7 +420,8 @@ void watchLift(uint32_t now) {
     double pos = lift.height();
     if (std::isfinite(pos) && std::abs(pos - lift.targetHeight()) <= lift.waitTolerance) {
       liftArrived = true;
-      telemetry.log("LIFT", "at %s%s in %lu ms", Lift::stateName(s), sideText(s, back), (unsigned long)(now - liftSetMs));
+      telemetry.log("LIFT", "at %s%s in %lu ms", Lift::stateName(s), sideText(s, back, top),
+                    (unsigned long)(now - liftSetMs));
     }
   }
 }
@@ -463,8 +474,10 @@ void watchLimits() {
     n[LIFT_GROUP] += overCurrent(liftMotors, i);
     n[3] += liftMotors.is_over_temp(i) == 1 ? 1 : 0;
   }
-  n[ARM_GROUP] += overCurrent(pivotMotor);
-  n[3] += pivotMotor.is_over_temp() == 1 ? 1 : 0;
+  for (int i = 0; i < pivotMotors.size(); i++) {
+    n[ARM_GROUP] += overCurrent(pivotMotors, i);
+    n[3] += pivotMotors.is_over_temp(i) == 1 ? 1 : 0;
+  }
   for (int k = 0; k < 4; k++) limPeak[k] = std::max(limPeak[k], n[k]);
 }
 
@@ -528,19 +541,20 @@ void writeRow(uint32_t now) {
   if (telemetry.run >= 0) {
     char line[520];
     snprintf(line, sizeof(line),
-             "S,%lu,%c,\"%s\",%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%d,%.1f,%.1f,"
+             "S,%lu,%c,\"%s\",%.2f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%d,%.1f,%.1f,"
              "%s,%c,%.1f,%.1f,%.1f,%.1f,%d,%.0f,%.0f,%.0f,%.0f,%.0f,"
              "%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%d,%.2f,%.1f,%.1f,%d,%d,%d,%d\n",
-             (unsigned long)now, m, step, x, y, theta, clean(trackerInches()), vl, vr, motion_running ? 1 : 0,
+             (unsigned long)now, m, step, x, y, theta, clean(trackerInches()), clean(verticalTrackerInches()), vl, vr,
+             motion_running ? 1 : 0,
              clean(correct_angle), clean(odom_speed_ips), Lift::stateName(s), lift.isBack() ? 'B' : 'F', liftPos,
              liftTgt, armPos, armTgt, clawPiston.get() ? 1 : 0, clean(clawDistance.get()),
-             clean(liftMotors.get_current_draw()), clean(pivotMotor.get_current_draw()),
+             clean(liftMotors.get_current_draw()), clean(pivotMotors.get_current_draw()),
              clean(left_chassis.get_current_draw(0)), clean(right_chassis.get_current_draw(0)),
              clean(controller_1.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y)),
              clean(controller_1.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X)), batt,
              clean(pros::battery::get_voltage()), maxTemp[DRIVE_GROUP], maxTemp[LIFT_GROUP], maxTemp[ARM_GROUP],
              clean(pros::battery::get_current()), clean(liftMotors.get_actual_velocity()),
-             clean(pivotMotor.get_actual_velocity()), controller_1.is_connected() == 1 ? 1 : 0, clean(joltPeak),
+             clean(pivotMotors.get_actual_velocity()), controller_1.is_connected() == 1 ? 1 : 0, clean(joltPeak),
              clean(inertial_sensor.get_pitch()), clean(inertial_sensor.get_roll()), limPeak[DRIVE_GROUP],
              limPeak[LIFT_GROUP], limPeak[ARM_GROUP], limPeak[3]);
     append(line);
@@ -596,10 +610,6 @@ void pageOf(const char* msg, uint32_t page, char out[16]) {
 void controllerTick(uint32_t now) {
   if (!telemetry.controllerScreen || now < controllerReadyMs || now - lastControllerMs < CONTROLLER_MS) return;
   lastControllerMs = now;
-  if (rumblePending.exchange(false)) {
-    controller_1.rumble("-.-.");
-    return;
-  }
 
   char text[3][16];
   double batt = pros::battery::get_capacity();
@@ -609,7 +619,8 @@ void controllerTick(uint32_t now) {
     snprintf(text[0], sizeof(text[0]), "RUN %d  %.0f%%", telemetry.run, batt);
   else
     snprintf(text[0], sizeof(text[0]), "NO SD  %.0f%%", batt);
-  snprintf(text[1], sizeof(text[1]), "%s %c", Lift::stateName(lift.state()), lift.isBack() ? 'B' : 'F');
+  snprintf(text[1], sizeof(text[1]), "%s %c%c", Lift::stateName(lift.state()), lift.isBack() ? 'B' : 'F',
+           lift.isTop() ? 'U' : 'D');
 
   char recent[200];
   uint32_t recentMs;
@@ -704,11 +715,11 @@ void loop() {
 // ---------------------------------------------------------------------------
 
 void telemetry_internal::alert(bool rumble, const char* fmt, ...) {
+  (void)rumble;
   va_list args;
   va_start(args, fmt);
   vlog("ALERT", ALERT, fmt, args);
   va_end(args);
-  if (rumble) rumblePending = true;
 }
 
 void telemetry_internal::note(const char* kind, const char* fmt, ...) {
@@ -732,6 +743,7 @@ void Telemetry::start() {
 
   lastLift = lift.state();
   lastBack = lift.isBack();
+  lastTop = lift.isTop();
   lastClaw = clawPiston.get();
   started = true;
 

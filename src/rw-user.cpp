@@ -29,17 +29,15 @@ double stick(pros::controller_analog_e_t axis) {
   return controller_1.get_analog(axis) * 100.0 / 127.0;
 }
 
-// Lift buttons
-//   L1 / L2   lift up / down a level - LEVEL_1 is on the front, every other level goes to the back.
-//             From MATCHLOADING: lift up with the arm at FRONT_SCORING_ANGLE, then arm to FRONT_LEVEL_ANGLE
-//   L1 + L2   toggle front / back, keeping the level (zero or LEVEL_1 go to back LEVEL_2). The only way to
-//             the front LEVEL_2 / LEVEL_3. Press both within chordWindow of each other
-//   R2        score - drop, open the claw, then up scoreRise from where it let go (at zero: only opens the claw)
-//   DOWN      driver score - drop driverScoreDrop, open the claw, then all the way down (at zero: only opens the claw)
+// Lift & arm buttons (4 scoring modes: Front Down 1-4, Front Up 3-6, Back Down 1-4, Back Up 3-6)
+//   L1 / L2   level up / down within the active scoring mode (instant, no chord delay).
+//             From ZERO / MATCHLOADING / LOADING: starts at the active mode's minLevel (Front Down LEVEL_1 by default)
+//   R1        toggle Front <-> Back (pre-selects when not at a level; switches side at current level when at one)
+//   DOWN      driver score - drop active mode's driverScoreDrop, open the claw, then all the way down to ZERO
 //   RIGHT     LOADING - lift to LOADING_HEIGHT, arm all the way back
-//   B         matchload - open the claw, lift to MATCHLOADING_HEIGHT and swing the arm to FRONT_ANGLE at once.
-//             Again at the same height: the claw closes by itself on the next pin and lifts the arm out of the loader
-//   UP        same as B, MATCHLOADING_UP higher
+//   B         matchload - open the claw, flip claw angle piston (port H) on, lift to MATCHLOADING_HEIGHT (180), and
+//             swing arm to FRONT_ANGLE. Again in the same mode: auto-close on the next pin and lift out
+//   UP        same as B, with claw angle piston (port H) off
 //   X / A     raw lift up / down (hold)
 //   Y         open / close the claw
 void runDriver() {
@@ -47,22 +45,13 @@ void runDriver() {
   heading_correction = false;
   lift.pivotSpeed = 127;  // autons drop it for some moves - one cut off there would leave the arm slow
 
-  // Don't reset lift.isBackMode here - runDriver restarts after every disable / enable, and the lift would
-  // drive itself from back LEVEL_2-3 to the front. The level buttons set the side.
-
-  const int chordWindow = 100;  // ms a tap waits for the other button of its pair (L1 + L2)
-  bool l1Last = false;
-  bool l2Last = false;
-  bool toggled = false;  // L1 + L2 already toggled - let go of both before the next toggle or tap
-  int pendingTap = 0;    // 1 = L1 waiting to go up a level, -1 = L2 waiting to go down, 0 = none
-  int tapTime = 0;       // ms the pending tap has waited
-
   auto pressed = [](pros::controller_digital_e_t button) { return controller_1.get_digital_new_press(button); };
   auto held = [](pros::controller_digital_e_t button) { return controller_1.get_digital(button); };
-  auto matchload = [](double above) {
-    bool again = lift.atMatchload(above);
+  auto matchload = [](bool angled) {
+    bool again = lift.atMatchload(0) && clawPivotPiston.get() == angled;
     claw.open();
-    lift.matchloadDriver(above);
+    clawPivotPiston.set(angled);
+    lift.matchloadDriver(0);
     if (again) claw.driverAutoclose(5000);
   };
 
@@ -70,47 +59,14 @@ void runDriver() {
     // Split arcade: left stick forward/back, right stick turns
     driverArcade(stick(pros::E_CONTROLLER_ANALOG_LEFT_Y), stick(pros::E_CONTROLLER_ANALOG_RIGHT_X));
 
-    if (pressed(pros::E_CONTROLLER_DIGITAL_R2)) lift.score();
+    if (pressed(pros::E_CONTROLLER_DIGITAL_L1)) lift.levelUp();
+    if (pressed(pros::E_CONTROLLER_DIGITAL_L2)) lift.levelDown();
+    if (pressed(pros::E_CONTROLLER_DIGITAL_R1)) lift.toggleFrontBack();
     if (pressed(pros::E_CONTROLLER_DIGITAL_DOWN)) lift.driverScore();
     if (pressed(pros::E_CONTROLLER_DIGITAL_RIGHT)) lift.set(Lift::LOADING);
-    if (pressed(pros::E_CONTROLLER_DIGITAL_B)) matchload(0);
-    if (pressed(pros::E_CONTROLLER_DIGITAL_UP)) matchload(lift.MATCHLOADING_UP);
+    if (pressed(pros::E_CONTROLLER_DIGITAL_B)) matchload(true);
+    if (pressed(pros::E_CONTROLLER_DIGITAL_UP)) matchload(false);
     if (pressed(pros::E_CONTROLLER_DIGITAL_Y)) claw.toggle();
-
-    // Levels and front / back. A tap waits until it's let go, or chordWindow ms, before moving a level.
-    // If the other button comes down in that time it's a toggle instead, so the toggle never moves a level first
-    bool l1 = held(pros::E_CONTROLLER_DIGITAL_L1);
-    bool l2 = held(pros::E_CONTROLLER_DIGITAL_L2);
-    if (l1 && l2) {
-      if (!toggled) lift.toggleFrontBack();
-      toggled = true;
-      pendingTap = 0;
-    } else if (!l1 && !l2) {
-      toggled = false;
-    }
-    if (!toggled) {
-      if (pendingTap != 0) {
-        tapTime += 10;
-        bool stillHeld = pendingTap > 0 ? l1 : l2;
-        if (!stillHeld || tapTime >= chordWindow) {
-          if (pendingTap > 0) {
-            lift.levelUp();
-          } else {
-            lift.levelDown();
-          }
-          pendingTap = 0;
-        }
-      }
-      if (l1 && !l1Last) {
-        pendingTap = 1;
-        tapTime = 0;
-      } else if (l2 && !l2Last) {
-        pendingTap = -1;
-        tapTime = 0;
-      }
-    }
-    l1Last = l1;
-    l2Last = l2;
 
     // Raw lift - raw() needs calling every frame while held, and 0 lets go
     lift.raw(held(pros::E_CONTROLLER_DIGITAL_X) ? 1 : held(pros::E_CONTROLLER_DIGITAL_A) ? -1 : 0);
@@ -120,12 +76,19 @@ void runDriver() {
 }
 
 void runPreAutonomous() {
+  // Set claw angle piston (port 'H') to true at startup (matches Bottom Front / matchload)
+  clawPivotPiston.set(true);
+
   // Calibrate the inertial sensor and wait for it (about 2 seconds)
   inertial_sensor.reset(true);
 
   // Holds the lift at ZERO and runs its states from here on. Zeroes the lift and arm where they sit now
   pros::Task([] { lift.liftControl(); }, "lift");
   pros::Task([] { claw.clawControl(); }, "claw");  // autoclose waits
+
+  // Zero tracking wheels before odometry starts so readings begin cleanly at 0
+  if (using_horizontal_tracker) horizontal_tracker.reset_position();
+  if (using_vertical_tracker) vertical_tracker.reset_position();
 
   // odom tracking (picks the setup from using_horizontal_tracker / using_vertical_tracker)
   startOdometry();

@@ -280,11 +280,11 @@ void toLoader(bool fullSwing) {
   waitArmDown(800);  // normally long done
 }
 
-void setLevel(int level, bool back) {
+void setLevel(int level, bool back, bool top = false) {
   if (level == 0) return;  // set by the caller
-  static const Lift::LiftState levels[] = {Lift::ZERO, Lift::LEVEL_1, Lift::LEVEL_2, Lift::LEVEL_3, Lift::LEVEL_4,
-                                           Lift::LEVEL_5};
-  lift.setLevel(levels[level], back);
+  static const Lift::LiftState levels[] = {Lift::ZERO,    Lift::LEVEL_1, Lift::LEVEL_2, Lift::LEVEL_3,
+                                           Lift::LEVEL_4, Lift::LEVEL_5, Lift::LEVEL_6};
+  lift.setLevel(levels[level], back, top);
 }
 
 void scorePin() {
@@ -308,8 +308,8 @@ void matchloadCycle(Goal goal, int level) {
 
   // Goal 2's front LEVEL_1 pin picks up and scores higher, and goal 1's LEVEL_5 higher with the arm flatter.
   // Put back at the end
-  const double matchloadHeight = lift.MATCHLOADING_HEIGHT, level1Height = lift.LEVEL_1_HEIGHT;
-  const double frontAngle = lift.FRONT_ANGLE, backLevel5 = lift.BACK_LEVEL_5_HEIGHT, backAngle = lift.BACK_ANGLE;
+  const double matchloadHeight = lift.MATCHLOADING_HEIGHT, level1Height = lift.frontLevels[0].height;
+  const double frontAngle = lift.FRONT_ANGLE, backLevel5 = lift.backLevels[4].height, backAngle = lift.backLevels[4].armAngle;
   const int pushTime = lift.matchloadPushTime;
   bool goal2Pin2 = goal == GOAL2_FRONT && level == 1;
   bool goal1Pin5 = goal == GOAL1_BACK && level == 5;
@@ -319,11 +319,11 @@ void matchloadCycle(Goal goal, int level) {
     double held = std::abs(matchloadArmDeg - frontAngle) <= 6 ? matchloadArmDeg : frontAngle;
     lift.FRONT_ANGLE = held - GOAL2_PIN2_ARM_DOWN;
     lift.matchloadPushTime = 0;  // no hardstop at this angle - don't push past it
-    lift.LEVEL_1_HEIGHT += GOAL2_PIN2_SCORE_UP;
+    lift.frontLevels[0].height += GOAL2_PIN2_SCORE_UP;
   }
   if (goal1Pin5) {
-    lift.BACK_LEVEL_5_HEIGHT += GOAL1_PIN5_HEIGHT_UP;
-    lift.BACK_ANGLE -= GOAL1_PIN5_ARM_DOWN;
+    lift.backLevels[4].height += GOAL1_PIN5_HEIGHT_UP;
+    lift.backLevels[4].armAngle -= GOAL1_PIN5_ARM_DOWN;
   }
 
   toLoader(!goal2Pin2);  // goal 2's front LEVEL_1 pickup angle has no hardstop to stop a full-power swing
@@ -339,7 +339,7 @@ void matchloadCycle(Goal goal, int level) {
     turnToPoint(approach.x, approach.y, 1, 1200);
     boomerang(approach.x, approach.y, 1, G2_FRONT.heading, DLEAD, 2000, false, CURVE_V);
     liftWait("lift to goal 2 front level", 2000);
-    if (level == 1) lift.setPivot(lift.FRONT_LEVEL_ANGLE + GOAL2_PIN2_ARM_UP);
+    if (level == 1) lift.setPivot(lift.frontLevels[0].armAngle + GOAL2_PIN2_ARM_UP);
     moveToPoint(G2_FRONT.x, G2_FRONT.y, 1, 2000, true, FRONT_V);
     scorePin();
   } else {
@@ -357,13 +357,13 @@ void matchloadCycle(Goal goal, int level) {
 
   if (goal2Pin2) {
     lift.MATCHLOADING_HEIGHT = matchloadHeight;
-    lift.LEVEL_1_HEIGHT = level1Height;
+    lift.frontLevels[0].height = level1Height;
     lift.FRONT_ANGLE = frontAngle;
     lift.matchloadPushTime = pushTime;
   }
   if (goal1Pin5) {
-    lift.BACK_LEVEL_5_HEIGHT = backLevel5;
-    lift.BACK_ANGLE = backAngle;
+    lift.backLevels[4].height = backLevel5;
+    lift.backLevels[4].armAngle = backAngle;
   }
 }
 

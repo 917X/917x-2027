@@ -8,10 +8,10 @@
 // Your own devices (besides the ones RW uses, which are in rw/devices.h), defined in src/rw-config.cpp
 extern pros::MotorGroup liftMotors;
 extern pros::Rotation liftRotation;
-extern pros::Motor pivotMotor;
-extern pros::Rotation pivotRotation;
+extern pros::MotorGroup pivotMotors;
 extern pros::Motor toggleMotor;
-extern Piston clawPiston;  // use claw (below) - the lift's score opens it directly
+extern Piston clawPiston;       // use claw (below) - the lift's score opens it directly
+extern Piston clawPivotPiston;  // ADI port 'H' - pivots the claw angle
 extern pros::Distance clawDistance;
 
 // Subsystems

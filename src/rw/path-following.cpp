@@ -111,6 +111,7 @@ void driveProfiled(double distance_in, double time_limit_msec, bool exit, double
   double current_speed = fmax(0, direction * (left_wheel_speed + right_wheel_speed) / 2);
   MotionProfile profile = makeProfile(distance_in, speed, profile_max_accel, current_speed, exit ? 0 : speed * 0.5);
   double start_left = getLeftRotationDegree(), start_right = getRightRotationDegree();
+  double start_vertical = using_vertical_tracker ? hw::verticalTrackerDegrees() : 0;
   double heading_target = normalizeTarget(correct_angle);
   double start_time = hw::timeMsec();
 
@@ -118,7 +119,9 @@ void driveProfiled(double distance_in, double time_limit_msec, bool exit, double
     double t = (hw::timeMsec() - start_time) / 1000.0;
     double planned_position = 0, planned_speed = 0, planned_accel = 0;
     profileAt(profile, t, planned_position, planned_speed, planned_accel);
-    double traveled = ((getLeftRotationDegree() - start_left) + (getRightRotationDegree() - start_right)) / 2.0 / 360.0 * wheel_distance_in;
+    double traveled = using_vertical_tracker
+      ? ((hw::verticalTrackerDegrees() - start_vertical) / 360.0) * vertical_tracker_diameter * M_PI
+      : ((getLeftRotationDegree() - start_left) + (getRightRotationDegree() - start_right)) / 2.0 / 360.0 * wheel_distance_in;
     double position_error = planned_position - traveled;
     // Done once the plan is over and the robot is on target (or right away when chaining)
     if (t >= profile.total_time && (!exit || fabs(position_error) < 0.5 || t > profile.total_time + 0.75)) {

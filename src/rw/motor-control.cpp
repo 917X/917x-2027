@@ -469,6 +469,7 @@ void turnToAngle(double turn_angle, TurnDirection direction, double time_limit_m
 void driveTo(double distance_in, double time_limit_msec, bool exit, double max_output) {
   // Store initial encoder values
   double start_left = getLeftRotationDegree(), start_right = getRightRotationDegree();
+  double start_vertical = using_vertical_tracker ? hw::verticalTrackerDegrees() : 0;
   hw::stopDrive(hw::Stop::coast);
   beginMotion();
   double threshold = 0.5;
@@ -520,7 +521,11 @@ void driveTo(double distance_in, double time_limit_msec, bool exit, double max_o
   // Main PID loop for driving straight
   while (((!pid_distance.targetArrived()) && motionActive(start_time, time_limit_msec) && exit) || (exit == false && current_distance < distance_in && motionActive(start_time, time_limit_msec))) {
     // Calculate current distance and heading
-    current_distance = (fabs(((getLeftRotationDegree() - start_left) / 360.0) * wheel_distance_in) + fabs(((getRightRotationDegree() - start_right) / 360.0) * wheel_distance_in)) / 2;
+    if (using_vertical_tracker) {
+      current_distance = ((hw::verticalTrackerDegrees() - start_vertical) / 360.0) * vertical_tracker_diameter * M_PI * drive_direction;
+    } else {
+      current_distance = (fabs(((getLeftRotationDegree() - start_left) / 360.0) * wheel_distance_in) + fabs(((getRightRotationDegree() - start_right) / 360.0) * wheel_distance_in)) / 2;
+    }
     current_angle = getInertialHeading();
     left_output = pid_distance.update(current_distance) * drive_direction;
     right_output = left_output;
