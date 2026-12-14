@@ -12,10 +12,10 @@ pros::Controller controller_1(pros::E_CONTROLLER_MASTER);
 pros::MotorGroup left_chassis({7, 6, -5}, pros::MotorGearset::blue);
 pros::MotorGroup right_chassis({-8, -9, 20}, pros::MotorGearset::blue);
 
-pros::Imu inertial_sensor(10);
+pros::Imu inertial_sensor(1);
 
 pros::Rotation horizontal_tracker(-21);
-pros::Rotation vertical_tracker(1);  // not on the robot, free port
+pros::Rotation vertical_tracker(10);  // forward = positive degrees
 
 pros::Distance front_sensor(4);
 pros::Distance left_sensor(13);
@@ -23,16 +23,16 @@ pros::Distance right_sensor(16);  // not on the robot, free port
 pros::Distance back_sensor(14);
 
 // Mechanisms
-pros::MotorGroup liftMotors({-18, 2});  // 2 is only plugged in sometimes; make it -2 if it fights -18
-pros::Rotation liftRotation(17);
-pros::Motor pivotMotor(-11);       // PLACEHOLDER
-pros::Rotation pivotRotation(15);  // PLACEHOLDER
+pros::MotorGroup liftMotors({18, -2});  // 2 is only plugged in sometimes; make it 2 if it fights 18
+pros::Rotation liftRotation(-17);       // reversed to match reversed liftMotors (bottom = 0, up = positive)
+pros::MotorGroup pivotMotors({11, -15});  // two 5.5W arm motors; port -15 is flipped relative to 11
 pros::Motor toggleMotor(3);        // PLACEHOLDER
-Piston clawPiston('H');            // true = open
+Piston clawPiston('G');       // true = open
+Piston clawPivotPiston('H');  // pivots the claw angle
 pros::Distance clawDistance(12);
 
 // Subsystems - after the devices they use
-Lift lift(liftMotors, liftRotation, pivotMotor, pivotRotation, clawPiston);
+Lift lift(liftMotors, liftRotation, pivotMotors, clawPiston, clawPivotPiston);
 Claw claw(clawPiston, clawDistance, lift);
 
 // ============================================================================
@@ -45,7 +45,7 @@ double drive_motor_rpm = 600;                            // blue cartridge
 
 // Tracking wheels
 bool using_horizontal_tracker = true;
-bool using_vertical_tracker = false;
+bool using_vertical_tracker = true;
 double horizontal_tracker_dist_from_center = 2.0;  // in, + = behind center
 double horizontal_tracker_diameter = 2.0;
 double vertical_tracker_dist_from_center = 0;      // in, + = right of center

@@ -26,7 +26,7 @@ void Claw::update() {
     mode = IDLE;
     // Only if nothing has moved the lift since - a set() or a button press while it waited wins
     if (moveLift && lift.state() == liftWaiting) lift.set(liftAfter);
-    if (raiseArm && lift.state() == Lift::MATCHLOADING) lift.setPivot(lift.AUTOSCORE_LIFT);  // just out of the loader
+    if (raiseArm && lift.state() == Lift::MATCHLOADING) lift.set(Lift::LEVEL_2);  // lift straight to L2 after grabbing matchload
     return;
   }
 

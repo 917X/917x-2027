@@ -13,6 +13,7 @@ class Piston {
     out.set_value(reversed ? !on : on);
     state = on;
   }
+  void toggle() { set(!get()); }
   bool get() const { return state; }
 
  private:

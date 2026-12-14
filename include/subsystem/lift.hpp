@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 #include "pros/motor_group.hpp"
 #include "pros/motors.hpp"
@@ -52,15 +53,36 @@ class RotationWithBackup {
   int steadyFrames = 0;
 };
 
-// Lift and pivoting arm state machine.  set(LEVEL_3) moves the lift to that height, holds it, and swings the arm to
-// the angle that goes with it.  LEVEL_2 and LEVEL_3 have a front and a back height (isBack()); LEVEL_1 is front only
-// and LEVEL_4-5 back only.  The arm holds its last angle through the raw states, HOMING, ZERO, SCORE and CUSTOM_HEIGHT.
+// Reads arm angle from a motor group's internal encoders (no external rotation sensor).  Zeroes off where the motors
+// sit at startup and averages every connected motor; if one motor drops out, the other keeps tracking seamlessly and
+// the dropped motor re-anchors to the current angle when it comes back.
+class MotorGroupAngle {
+ public:
+  MotorGroupAngle(pros::MotorGroup& motors, const char* name);
+  void zero(double degPerMotorDeg);
+  void update(double degPerMotorDeg);
+  double get() const { return value; }
+  bool known() const { return isKnown; }
+
+ private:
+  pros::MotorGroup& motors;
+  const char* name;
+  std::atomic<double> value{0};
+  std::atomic<bool> isKnown{true};
+  std::vector<double> offsets;
+  std::vector<bool> present;
+};
+
+// Lift and pivoting arm state machine.  Each side (Front / Back) has 6 levels (LEVEL_1..LEVEL_6):
+//   L1 = bottom, L2 = bottom raised, L3..L6 = top 1..4.
+// Each level owns its lift height, arm angle, and port 'H' claw piston state (frontLevels / backLevels).
+// The arm holds its last angle through the raw states, HOMING, ZERO, SCORE and CUSTOM_HEIGHT.
 //
 // Every command can be called from any task: a mutex keeps a command and the lift task's frame from running
 // halfway through each other.  liftControl() is the lift task - start it once.
 class Lift {
  public:
-  // ZERO..LEVEL_5 are positions - set() records the last one in level(), which levelUp / levelDown step from.
+  // ZERO..LEVEL_6 are positions - set() records the last one in level(), which levelUp / levelDown step from.
   // The order matters: the code compares states with < and >
   enum LiftState { ZERO,
                    MATCHLOADING,
@@ -71,6 +93,7 @@ class Lift {
                    LEVEL_3,
                    LEVEL_4,
                    LEVEL_5,
+                   LEVEL_6,
                    RAW_UP,         // raw() - only while it keeps getting called
                    RAW_DOWN,
                    RAW_HOLD,       // stopped where raw let go - the HOLD brake keeps it there
@@ -81,26 +104,34 @@ class Lift {
                     RELEASING,
                     RAISING };
 
-  Lift(pros::MotorGroup& liftMotors, pros::Rotation& liftRotation, pros::Motor& pivotMotor,
-       pros::Rotation& pivotRotation, Piston& claw);
+  // Per-level target pose: lift height, arm angle, and ADI port 'H' claw piston state
+  struct LevelPose {
+    double height;
+    double armAngle;
+    bool clawPivot;
+  };
+
+  Lift(pros::MotorGroup& liftMotors, pros::Rotation& liftRotation, pros::MotorGroup& pivotMotors, Piston& claw,
+       Piston& clawPivot);
 
   void liftControl();  // the lift task - never returns.  Zeroes the lift and arm where they sit when it starts
 
   void set(LiftState state);
-  void setLevel(LiftState level, bool back);  // set() with the side picked - back only matters for LEVEL_2-3
+  void setLevel(LiftState level, bool back, bool top = false);  // sets side + top/bottom mode and moves to clamped level
   void setHeight(double height);  // goes to and holds height, kept between MIN_POSITION and MAX_POSITION
   void setPivot(double angle);    // swings the arm to angle and keeps it there until the next command
   // Raw lift: call every frame with +1 (up), -1 (down) or 0 (let go - holds there).  If the calls stop for
   // rawTimeoutMs (driver disabled mid-press), it lets go by itself
   void raw(int direction);
-  void levelUp();          // next level up - LEVEL_1 is on the front, LEVEL_2-5 always go to the back
-  void levelDown();        // next level down - same rule, LEVEL_1 goes down to LOADING
-  void toggleFrontBack();  // same level on the other side - zero or LEVEL_1 go to back LEVEL_2
+  void levelUp();          // step up within active mode (from ZERO/MATCHLOADING/LOADING goes to mode's minLevel)
+  void levelDown();        // step down within active mode (below minLevel goes to LOADING)
+  void toggleFrontBack();  // R1: flip Front <-> Back (pre-selects when not at a level, switches side when at one)
+  void toggleTopBottom();  // R2: flip Down <-> Up (updates port 'H' immediately; clamps level if at one)
   void home();
-  void score();        // drop scoreDrop, open the claw if it's closed, then up scoreRise from where it let go.
+  void score();        // drop mode's scoreDrop, open the claw if it's closed, then up scoreRise from where it let go.
                        // From the back, it keeps going down at scoreDropSpeed while the claw lets go.  At zero it
                        // only opens the claw
-  void driverScore();  // same up to the release (but drops driverScoreDrop), then all the way down to ZERO
+  void driverScore();  // same up to the release (uses mode's driverScoreDrop), then all the way down to ZERO
   // MATCHLOADING with the arm swinging at matchloadSwingPower while the lift goes down, instead of waiting for
   // MATCHLOADING_PIVOT_HEIGHT like set(MATCHLOADING).  above: how far over MATCHLOADING_HEIGHT
   void matchloadDriver(double above = 0);
@@ -110,10 +141,11 @@ class Lift {
   bool waitUntilCompletion(int timeout = 2000, bool waitForArm = false);
 
   LiftState state() const { return liftState; }
-  LiftState level() const { return lastLevel; }  // last ZERO..LEVEL_5 picked
+  LiftState level() const { return lastLevel; }  // last ZERO..LEVEL_6 picked
   bool isBack() const { return back; }
+  bool isTop() const { return lastLevel >= LEVEL_3 && lastLevel <= LEVEL_6; }
   double height() const { return liftSensor.get(); }   // lift height in rotation sensor degrees
-  double armAngle() const { return armSensor.get(); }  // arm angle in rotation sensor degrees
+  double armAngle() const { return armSensor.get(); }  // arm angle in degrees (from pivotMotors encoders)
   double targetHeight();  // the height the lift is aiming for - where it is now in the raw states, SCORE and HOMING
   double armTarget();     // the angle the arm is aiming for, kept between PIVOT_MIN_ANGLE and PIVOT_MAX_ANGLE
   static const char* stateName(LiftState state);
@@ -127,8 +159,9 @@ class Lift {
 
   // Arm
   int pivotSpeed = 127;           // max power moving to an angle
-  double pivotKP = 0.4;           // power per degree of error  (PLACEHOLDER)
+  double pivotKP = 1.0;           // power per degree of error
   double pivotLoadedKP = 0.6;     // back scoring (back LEVEL_2-5) - the arm carries the pin over  (PLACEHOLDER)
+  double armDegPerMotorDeg = 1.0; // arm degrees per motor encoder degree (1:1 direct drive)
 
   // MATCHLOADING swings the arm to FRONT_ANGLE on raw power (P is too weak near the end), keeps pushing into the
   // hardstop for matchloadPushTime ms once it lands, then P holds FRONT_ANGLE.  Knocked off, it pushes again
@@ -166,35 +199,46 @@ class Lift {
   double scoreTolerance = 30;    // degrees  (PLACEHOLDER)
   int scoreMoveTimeout = 1000;   // ms
 
-  // Heights in rotation sensor degrees.  PLACEHOLDERS - tune on the robot
+  // Non-scoring heights in rotation sensor degrees
   double ZERO_HEIGHT = 0;
-  double MATCHLOADING_HEIGHT = -10;
-  double MATCHLOADING_UP = 700.8;            // driver's UP matchloads this far above MATCHLOADING_HEIGHT
-  double MATCHLOADING_PIVOT_HEIGHT = 192.8;  // set(MATCHLOADING) doesn't swing the arm until the lift is below this
+  double MATCHLOADING_HEIGHT = 180;
+  double MATCHLOADING_UP = 700.8;            // unused when UP uses clawPivotPiston; kept for compatibility
+  double MATCHLOADING_PIVOT_HEIGHT = 220;    // set(MATCHLOADING) doesn't swing the arm until the lift is below this
   double LOADING_HEIGHT = 0;
   double FLOORPIN_HEIGHT = 628.9;
-  double LEVEL_1_HEIGHT = 1516.8;  // front
-  double LEVEL_2_HEIGHT = 3088.8;
-  double LEVEL_3_HEIGHT = 3830.8;
-  double BACK_LEVEL_2_HEIGHT = 0;  // back
-  double BACK_LEVEL_3_HEIGHT = 1390.8;
-  double BACK_LEVEL_4_HEIGHT = 2493.8;
-  double BACK_LEVEL_5_HEIGHT = 3494.8;
+
+  // Six levels on each side: {liftHeight, armAngle, clawPivot (port 'H')}.
+  // Index 0 = LEVEL_1 .. Index 5 = LEVEL_6.
+  //   Front: L1 = front bottom, L2 = front bottom (+700 lift), L3..L6 = front top 1..4
+  //   Back:  L1 = back bottom,  L2 = back bottom (+100 lift, +150 arm), L3..L6 = back top 1..4
+  LevelPose frontLevels[6] = {
+      {0.0, 50.0, true},        // LEVEL_1: front bottom (arm out 50)
+      {925.0, 50.0, true},      // LEVEL_2: front bottom (+75 -> 925, arm out 50)
+      {250.0, 320.0, false},    // LEVEL_3: front top 1 (+20 arm)
+      {1215.8, 320.0, false},   // LEVEL_4: front top 2 (-200 lift)
+      {1943.8, 320.0, false},   // LEVEL_5: front top 3 (-200 lift)
+      {2944.8, 320.0, false},   // LEVEL_6: front top 4 (-200 lift)
+  };
+  LevelPose backLevels[6] = {
+      {200.0, 637.0, false},    // LEVEL_1 (unused - back starts at LEVEL_2)
+      {200.0, 637.0, false},    // LEVEL_2: back lowest (arm up 75 -> 637)
+      {250.0, 512.0, true},     // LEVEL_3: back top 1 (arm up 50 -> 512)
+      {1240.8, 512.0, true},    // LEVEL_4: back top 2 (-200 lift)
+      {2343.8, 512.0, true},    // LEVEL_5: back top 3 (-200 lift)
+      {3344.8, 512.0, true},    // LEVEL_6: back top 4 (-200 lift)
+  };
 
   // The lift never drives past these.  HOMING ignores them - it has to go below the old zero
   double MIN_POSITION = -10;    // just under ZERO_HEIGHT, so raw down stops before the string re-winds
-  double MAX_POSITION = 18000;  // CHECK - far over the highest level (LEVEL_3), so raw up isn't really limited
+  double MAX_POSITION = 18000;  // CHECK - far over the highest level, so raw up isn't really limited
 
-  // Arm angles in rotation sensor degrees, 0 is where the arm is when the program starts.  PLACEHOLDERS
-  double FRONT_ANGLE = 297.5;          // MATCHLOADING - against the hardstop
+  // Non-scoring arm angles in degrees, 0 is where the arm is when the program starts
+  double FRONT_ANGLE = 0;              // MATCHLOADING - 50 less than front LEVEL_1 (50)
   double FLOORPIN_ANGLE = 280;
   double AUTOSCORE_LIFT = 270;         // the claw autoclose raises the arm here after it grabs a matchload
-  double FRONT_SCORING_ANGLE = 260;    // leaving MATCHLOADING for a front level, until the lift is there
-  double FRONT_LEVEL_ANGLE = 262;      // front LEVEL_1-3
-  double BACK_ANGLE = 128;
-  double LOADING_ANGLE = -5;
-  double PIVOT_MIN_ANGLE = -10;  // the arm never drives past these
-  double PIVOT_MAX_ANGLE = 300;  // just past FRONT_ANGLE - below it the arm can't reach matchloading
+  double LOADING_ANGLE = 0;            // front bottom arm angle
+  double PIVOT_MIN_ANGLE = -100;  // below FRONT_ANGLE (-50) so the soft limit doesn't clamp matchloading
+  double PIVOT_MAX_ANGLE = 800;  // above back LEVEL_2 (712) so the soft limit doesn't clamp it
 
  private:
   void update();                    // one 10 ms frame of the lift task
@@ -202,23 +246,26 @@ class Lift {
   void startScore(bool toZero);
   void advanceScore(double position);
   void advanceHoming();
+  const LevelPose& levelPose(LiftState level, bool isBack) const;
   double scoreLow() const;  // where SCORE drops to before opening the claw
-  double levelHeight(LiftState level, bool back) const;
+  double levelHeight(LiftState level, bool isBack) const;
   double targetHeightLocked() const;
   double armTargetLocked() const;
   bool backScoring() const;
 
-  pros::MotorGroup& liftMotors;  // 1 or 2 motors - the second one is only plugged in sometimes
-  pros::Motor& pivotMotor;
-  Piston& claw;  // true is open
-  // Read the lift and arm through these, not the rotation sensors - they ride through a sensor dropping out
+  pros::MotorGroup& liftMotors;   // 1 or 2 motors - the second one is only plugged in sometimes
+  pros::MotorGroup& pivotMotors;  // two 5.5W arm motors
+  Piston& claw;       // ADI port 'G' (true is open)
+  Piston& clawPivot;  // ADI port 'H' (claw-angle piston)
+  // Read the lift and arm through these - they ride through a sensor or motor dropping out
   RotationWithBackup liftSensor;
-  RotationWithBackup armSensor;
+  MotorGroupAngle armSensor;
   pros::Mutex mtx;  // held by every command and by each frame of the lift task
 
   std::atomic<LiftState> liftState{ZERO};
   std::atomic<LiftState> lastLevel{ZERO};
-  std::atomic<bool> back{false};  // LEVEL_2-3 aim for the back heights at BACK_ANGLE
+  std::atomic<bool> back{false};  // false = front, true = back
+  std::atomic<bool> top{false};   // false = down (LEVEL_1..4), true = up (LEVEL_3..6)
   uint32_t frame = 0;
   uint32_t rawMs = 0;          // when raw() last asked to move
   double customHeight = 0;     // CUSTOM_HEIGHT aims here
