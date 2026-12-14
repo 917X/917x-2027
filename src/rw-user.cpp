@@ -1,3 +1,6 @@
+#include <atomic>
+#include <cmath>
+
 #include "rw-config.h"
 
 // Modify autonomous, driver, or pre-auton code below. src/main.cpp calls these.
@@ -42,6 +45,8 @@ double stick(pros::controller_analog_e_t axis) {
 //   UP        same as B, MATCHLOADING_UP higher
 //   X / A     raw lift up / down (hold)
 //   Y         open / close the claw
+// Other buttons
+//   R1        toggle motor (hold)
 void runDriver() {
   stopChassis(pros::MotorBrake::coast);
   heading_correction = false;
@@ -76,6 +81,9 @@ void runDriver() {
     if (pressed(pros::E_CONTROLLER_DIGITAL_B)) matchload(0);
     if (pressed(pros::E_CONTROLLER_DIGITAL_UP)) matchload(lift.MATCHLOADING_UP);
     if (pressed(pros::E_CONTROLLER_DIGITAL_Y)) claw.toggle();
+
+    // Toggle motor - runs while R1 is held
+    toggleMotor.move(held(pros::E_CONTROLLER_DIGITAL_R1) ? 60 : 0);
 
     // Levels and front / back. A tap waits until it's let go, or chordWindow ms, before moving a level.
     // If the other button comes down in that time it's a toggle instead, so the toggle never moves a level first
@@ -119,13 +127,64 @@ void runDriver() {
   }
 }
 
+// Lift speed for the Brain screen, in RPM of the lift's rotation sensor: the average of every 20 readings, so the
+// number holds still enough to read. NAN while the sensor's unplugged
+static std::atomic<double> liftRpm{0};
+
+static void liftRpmTask() {
+  double sum = 0;  // the readings since the number last changed, added up
+  int count = 0;   // how many readings that is
+  while (true) {
+    // get_velocity() / 6 is RPM - the header calls it centidegrees per second, but on the robot / 600 read 100
+    // times too low. PROS_ERR while the sensor's unplugged
+    int velocity = liftRotation.get_velocity();
+    if (velocity == PROS_ERR) {
+      liftRpm = NAN;
+      sum = 0;
+      count = 0;
+    } else {
+      sum += velocity / 6.0;
+      if (++count >= 20) {
+        liftRpm = sum / count;
+        sum = 0;
+        count = 0;
+      }
+    }
+    pros::delay(10);
+  }
+}
+
+// The line under RW's position line on the Brain screen: lift height and arm angle in rotation sensor degrees
+// (the numbers the heights and angles in lift.hpp are in), and the lift's speed
+static void liftInfo(char* text, int size) {
+  char rpm[16];
+  double rpmNow = liftRpm;
+  if (std::isnan(rpmNow))
+    snprintf(rpm, sizeof(rpm), "no sensor");
+  else
+    snprintf(rpm, sizeof(rpm), "%.1f", rpmNow);
+  snprintf(text, size, "lift %7.1f   lift rpm %9s   arm %6.1f", lift.height(), rpm, lift.armAngle());
+}
+
+// One short buzz: the IMU calibrated. Three long ones: it didn't (unplugged, or on the wrong port) - the robot
+// can't hold a heading, so don't run an auton. The controller takes one message per 50 ms and drops anything sent
+// sooner (the selector prints the auton's name at about the same time), so this tries until one gets through
+static void rumbleImuResult(bool calibrated) {
+  for (int tries = 0; tries < 10; tries++) {
+    if (controller_1.rumble(calibrated ? "." : "---") == 1) return;
+    pros::delay(50);
+  }
+}
+
 void runPreAutonomous() {
-  // Calibrate the inertial sensor and wait for it (about 2 seconds)
-  inertial_sensor.reset(true);
+  // Calibrate the inertial sensor and wait for it (about 2 seconds). reset() gives 1 only when the sensor is there
+  // and finished calibrating
+  bool imuCalibrated = inertial_sensor.reset(true) == 1;
 
   // Holds the lift at ZERO and runs its states from here on. Zeroes the lift and arm where they sit now
   pros::Task([] { lift.liftControl(); }, "lift");
   pros::Task([] { claw.clawControl(); }, "claw");  // autoclose waits
+  pros::Task([] { liftRpmTask(); }, "lift rpm");   // for the Brain screen
 
   // odom tracking (picks the setup from using_horizontal_tracker / using_vertical_tracker)
   startOdometry();
@@ -141,7 +200,10 @@ void runPreAutonomous() {
   addRoutine("Path Example", pathExample);
   addRoutine("Profiled Example", profiledExample);
   addRoutine("Drive Calibration", calibrateDrive);  // For the simulator (see the docs: Simulator > Calibrating)
+  setSelectorInfo(liftInfo);  // lift height, lift rpm and arm angle on the selector screen
   startAutonSelector();
 
-  telemetry.start();  // last - it reads the devices and subsystems above
+  telemetry.start();  // after everything it reads: the devices and subsystems above
+
+  rumbleImuResult(imuCalibrated);
 }

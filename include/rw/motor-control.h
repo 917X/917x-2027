@@ -11,6 +11,8 @@ extern bool is_turning;
 
 extern double x_pos, y_pos;
 extern double correct_angle;
+// 917X addition, not part of RW-Template: the field center to each wall (in), for subsystem/dist_reset.cpp (read only)
+extern double field_half_size;
 
 // Odometry extras and motion state (read only)
 extern double odom_traveled_in, odom_speed_ips, odom_turn_rate_dps;

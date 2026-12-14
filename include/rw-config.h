@@ -1,6 +1,7 @@
 #pragma once
 #include "rw/api.h"
 #include "subsystem/claw.hpp"
+#include "subsystem/dist_reset.hpp"
 #include "subsystem/lift.hpp"
 #include "subsystem/piston.hpp"
 #include "subsystem/telemetry.hpp"
@@ -17,6 +18,7 @@ extern pros::Distance clawDistance;
 // Subsystems
 extern Lift lift;
 extern Claw claw;
+extern DistReset distReset;  // distance resets that log - not called anywhere yet (see subsystem/dist_reset.hpp)
 
 // Your autonomous routines (src/rw-autons.cpp, src/skills.cpp). Add each one to the selector in src/rw-user.cpp
 void skills();

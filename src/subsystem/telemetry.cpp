@@ -33,7 +33,7 @@ namespace {
 constexpr int LOOP_MS = 10;
 constexpr int DEVICE_CHECK_MS = 500;
 constexpr int CONTROLLER_MS = 60;          // the controller takes one message per 50 ms and drops anything sent faster
-constexpr int CONTROLLER_DELAY_MS = 500;   // leave the controller alone this long after start()
+constexpr int CONTROLLER_DELAY_MS = 500;   // leave the controller alone this long after start(), so runPreAutonomous()'s IMU rumble gets through
 constexpr int ALERT_SHOW_MS = 6000;        // a new alert stays on the controller this long...
 constexpr int ALERT_PAGE_MS = 1500;        // ...15 characters at a time, this long each
 constexpr double MOVING_RPM = 8;           // a drive motor faster than this counts as moving - for the STOP events

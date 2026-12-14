@@ -62,6 +62,14 @@ double right_sensor_offsetY = 0.0;
 double back_sensor_offsetX = 0.0;
 double back_sensor_offsetY = -4.25;
 
+// The EZ-Template code's distance resets (subsystem/dist_reset.hpp), on RW's sensors and offsets above. Each one
+// takes how far its sensor sits from the center along the way it points. right() gives its fallback until
+// right_sensor is on the robot
+DistReset distReset(&left_sensor, -left_sensor_offsetX,
+                    &right_sensor, right_sensor_offsetX,
+                    &front_sensor, front_sensor_offsetY,
+                    &back_sensor, -back_sensor_offsetY);
+
 // ============================================================================
 // PID
 // ============================================================================

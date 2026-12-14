@@ -15,12 +15,16 @@ int selected_auton = 0;
 bool selector_running = false;
 const char* selection_file = "rw_auton.txt";
 
-// Button grid: 3 columns x 4 rows under the header
-const int button_width = 150, button_height = 42;
+// Button grid: 3 columns x 4 rows under the header. setSelectorInfo() starts the rows lower and makes them shorter
+const int button_width = 150;
+int button_height = 42, button_top = 50, button_spacing = 47;
 const uint32_t white = 0xFFFFFF, black = 0x000000, selected_color = 0x1E8C3A, button_color = 0x3C3C3C;
 
 int buttonX(int index) { return 5 + (index % 3) * 158; }
-int buttonY(int index) { return 50 + (index / 3) * 47; }
+int buttonY(int index) { return button_top + (index / 3) * button_spacing; }
+
+// 917X addition, not part of RW-Template: writes the extra line on the selector screen (see setSelectorInfo)
+void (*selector_info)(char* text, int size) = nullptr;
 
 /*
  * addAuton
@@ -37,6 +41,20 @@ void addAuton(const char* name, void (*routine)()) {
   auton_names[auton_count] = name;
   auton_routines[auton_count] = routine;
   auton_count++;
+}
+
+/*
+ * setSelectorInfo
+ * 917X addition, not part of RW-Template: adds a line of your own text to the selector screen,
+ * under the position line. Call it in runPreAutonomous(), before startAutonSelector().
+ * - write: Fills text (size characters; 58 fit on the screen) with the line. Called 5 times a second.
+ */
+void setSelectorInfo(void (*write)(char* text, int size)) {
+  selector_info = write;
+  // Room for the line: the button rows start 16 px lower and are 4 px shorter
+  button_top = 66;
+  button_height = 38;
+  button_spacing = 43;
 }
 
 /*
@@ -88,7 +106,7 @@ void drawSelector() {
 
   for (int i = 0; i < auton_count; i++) {
     hw::screenRect(buttonX(i), buttonY(i), button_width, button_height, i == selected_auton ? selected_color : button_color, white);
-    hw::screenText(buttonX(i) + 8, buttonY(i) + 26, false, white, hw::no_background, auton_names[i]);
+    hw::screenText(buttonX(i) + 8, buttonY(i) + button_height / 2 + 5, false, white, hw::no_background, auton_names[i]);
   }
 }
 
@@ -147,6 +165,13 @@ void autonSelectorThread() {
       if (mcl_running) {
         snprintf(text, sizeof(text), "MCL %.1fin %.1fms ", mcl_spread, mcl_cycle_msec);
         hw::screenText(276, 42, false, white, black, text);
+      }
+      // 917X addition: the line from setSelectorInfo(), padded so a shorter one leaves nothing behind
+      if (selector_info != nullptr) {
+        char info[64] = "";
+        selector_info(info, sizeof(info));
+        snprintf(text, sizeof(text), "%-58.58s", info);
+        hw::screenText(8, 60, false, white, black, text);
       }
     }
 
