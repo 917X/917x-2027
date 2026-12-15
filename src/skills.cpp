@@ -5,6 +5,9 @@
 // Positions are field-centered with the walls at ±70.25 (RW).  EZ's distance resets put the walls at ±72, so numbers
 // measured off a wall moved 1.75 in toward the center from the old code's (in the comments) - re-check these on the
 // field before trusting them
+//
+// Levels are the lift's six per side (subsystem/lift.hpp): LEVEL_1 / LEVEL_2 the bottom ones, LEVEL_3-6 top 1-4.  The
+// old code numbered the same six places on a goal 0-5 - its level n is LEVEL_n+1 here
 #include <cmath>
 #include <cstdint>
 
@@ -63,7 +66,7 @@ constexpr double LOADER_V = 4.5;    // into the loader.  Old code: 40 of 127 (3.
 constexpr double BACK_IN_V = 5.5;   // back into a goal.  Old code: 50 of 127 (4.7 V) for the last 12 in
 constexpr double FRONT_V = 4.5;     // setting a pin from the front.  Old code: 40 of 127 (3.8 V) for the last 8 in
 constexpr double PIN_V = 6.5;       // onto a ground pin - the claw autoclose was tuned at the old 70 of 127 (6.6 V)
-constexpr double LEVEL1_V = 8;      // into goal 1's front scoring LEVEL_1.  Old code: 85 of 127 (8 V) the whole way
+constexpr double LEVEL2_V = 8;      // into goal 1's front scoring LEVEL_2.  Old code: 85 of 127 (8 V) the whole way
 constexpr double SLOW_IN = 3;       // slows from 10-12 V in under 2 in.  The loader's ~3 in longer: the curve onto the
                                     // lane hands off ~3 in early
 constexpr double DLEAD = 0.55;
@@ -80,21 +83,13 @@ constexpr double PRELOAD_ARM_TURN_DEG = 40;  // swinging off the start wall: the
 constexpr int SETTLE_BEFORE_SCORE_MS = 100;
 constexpr int AFTER_SCORE_MS = 50;     // claw open RELEASE_MS + this before driving off, so it doesn't drag the pin
 constexpr int PRELOAD_SETTLE_MS = 200; // at goal 1 with the preload, before letting go
-constexpr int GOAL1_PIN3_AFTER_SCORE_MS = 450;  // goal 1's LEVEL_2 ground pin, before backing off.  Old code: was 200
+constexpr int GOAL1_PIN3_AFTER_SCORE_MS = 450;  // goal 1's LEVEL_3 ground pin, before backing off.  Old code: was 200
 constexpr int RELEASE_MS = 120;         // lift.scoreReleaseTime during skills
 constexpr int SCORE_DROP_SPEED = 90;
 constexpr int STOPPED_MS = 60;          // back-in: under STOPPED_IPS this long counts as against the goal
 constexpr double STOPPED_IPS = 1.5;
 constexpr double GRAB_TOLERANCE_IN = 2.0;  // closes this close to loader contact if the sensor hasn't already
-
-constexpr double GOAL2_PIN2_PICKUP_UP = 60;  // goal 2's front LEVEL_1 pin: lift higher picking it up...
-constexpr double GOAL2_PIN2_ARM_DOWN = 8;    // ...arm under where it held at the last grab...
-constexpr double GOAL2_PIN2_SCORE_UP = 50;   // ...and higher scoring it
-constexpr double GOAL2_PIN2_ARM_UP = 4;      // arm at FRONT_LEVEL_ANGLE + this setting it
-constexpr double GOAL1_PIN5_HEIGHT_UP = 100; // goal 1's LEVEL_5 pin: higher, with the arm flatter
-constexpr double GOAL1_PIN5_ARM_DOWN = 5;
-
-double matchloadArmDeg = 0;  // where the arm held at the last loader grab (it's pushed into the hardstop there)
+constexpr double ARM_DOWN_TOLERANCE = 5;   // arm degrees from FRONT_ANGLE that count as down for the loader
 
 // ---------------------------------------------------------------------------
 // Motion helpers
@@ -215,10 +210,7 @@ bool loaderGrab() {
     telemetry.log("DIST", "loader contact: y %.2f -> %.2f", y_pos, LOADER_CONTACT_Y);
     y_pos = LOADER_CONTACT_Y;  // pressed against the loader - only the drive encoders measure forward travel
   }
-  if (grabbed)
-    matchloadArmDeg = lift.armAngle();
-  else
-    telemetry.alert("no matchload after %d ms - pulling out", LOADER_TIMEOUT_MS);
+  if (!grabbed) telemetry.alert("no matchload after %d ms - pulling out", LOADER_TIMEOUT_MS);
   return grabbed;
 }
 
@@ -235,12 +227,20 @@ bool liftWait(const char* what, int timeoutMs, bool waitForArm = false) {
   return done;
 }
 
-// The arm's swung down for the loader: within 5 deg of FRONT_ANGLE, or past it pushing into the hardstop.  (Not
-// lift.waitUntilCompletion - that wants the arm within 5 deg, and it can sit further into the hardstop than that)
+// The arm's swung down for the loader.  (Not lift.waitUntilCompletion - that waits for the lift's height too, and the
+// loader only needs the arm)
 void waitArmDown(int timeoutMs) {
   uint32_t start = pros::millis();
-  while (lift.armAngle() < lift.FRONT_ANGLE - 5 && pros::millis() - start < timeoutMs) pros::delay(10);
+  while (std::abs(lift.armAngle() - lift.FRONT_ANGLE) > ARM_DOWN_TOLERANCE && pros::millis() - start < timeoutMs)
+    pros::delay(10);
   logLiftWait("arm down for the loader", start);
+}
+
+// Matchload pose, like the driver's B: claw angled (port 'H' on), lift to MATCHLOADING_HEIGHT and the arm swung to
+// FRONT_ANGLE at once.  MATCHLOADING doesn't set the claw angle itself - it stays at the last level's
+void matchload() {
+  clawPivotPiston.set(true);
+  lift.matchloadDriver();
 }
 
 // From wherever the robot is to the loader lane, facing the loader.  Facing toward the lane it curves there forward.
@@ -263,33 +263,26 @@ void toLoaderLane() {
 }
 
 // To the loader lane, lowering the lift and swinging the arm on the way.  The lift starts down at once.  The arm waits
-// until the robot's ARM_CLEAR_IN off the goal, so it doesn't drag the pin it just let go of, then swings at full power
-// with matchloadDriver().  (set(MATCHLOADING) waits for the lift to get under MATCHLOADING_PIVOT_HEIGHT, then swings
-// at matchloadPushPower - from a back level that's ~2.7 s, longer than the drive.)  fullSwing false: set()'s gentle
-// swing, for a pickup angle with no hardstop to stop a full-power one
-void toLoader(bool fullSwing) {
+// until the robot's ARM_CLEAR_IN off the goal, so it doesn't drag the pin it just let go of, then swings straight
+// away with matchload().  (set(MATCHLOADING) would wait for the lift to get under MATCHLOADING_PIVOT_HEIGHT first -
+// from a top level that's longer than the drive)
+void toLoader() {
   lift.setHeight(lift.MATCHLOADING_HEIGHT);
   claw.open();
   runAsync(toLoaderLane);
   waitUntilTraveled(ARM_CLEAR_IN);
-  if (fullSwing)
-    lift.matchloadDriver();
-  else
-    lift.set(Lift::MATCHLOADING);
+  matchload();
   waitForMotion();
   waitArmDown(800);  // normally long done
 }
 
-void setLevel(int level, bool back, bool top = false) {
-  if (level == 0) return;  // set by the caller
-  static const Lift::LiftState levels[] = {Lift::ZERO,    Lift::LEVEL_1, Lift::LEVEL_2, Lift::LEVEL_3,
-                                           Lift::LEVEL_4, Lift::LEVEL_5, Lift::LEVEL_6};
-  lift.setLevel(levels[level], back, top);
-}
-
+// Drop and let go.  A level at the bottom (front LEVEL_1, height 0) has no room to drop - score() only opens the claw
+// there, so this gives it RELEASE_MS to let go before driving off, like the drop does
 void scorePin() {
   pros::delay(SETTLE_BEFORE_SCORE_MS);
+  bool onlyOpens = lift.targetHeight() <= lift.ZERO_HEIGHT + lift.scoreTolerance;
   lift.score();
+  if (onlyOpens) pros::delay(RELEASE_MS);
   liftWait("score", 1000);
   pros::delay(AFTER_SCORE_MS);
 }
@@ -300,46 +293,26 @@ void scorePin() {
 
 enum Goal { GOAL1_BACK, GOAL2_BACK, GOAL2_FRONT };
 
-void matchloadCycle(Goal goal, int level) {
+void matchloadCycle(Goal goal, Lift::LiftState level) {
   char name[48];
-  snprintf(name, sizeof(name), "matchload %s level %d",
-           goal == GOAL1_BACK ? "goal 1 back" : goal == GOAL2_BACK ? "goal 2 back" : "goal 2 front", level);
+  snprintf(name, sizeof(name), "matchload %s %s",
+           goal == GOAL1_BACK ? "goal 1 back" : goal == GOAL2_BACK ? "goal 2 back" : "goal 2 front",
+           Lift::stateName(level));
   telemetry.step(name);
 
-  // Goal 2's front LEVEL_1 pin picks up and scores higher, and goal 1's LEVEL_5 higher with the arm flatter.
-  // Put back at the end
-  const double matchloadHeight = lift.MATCHLOADING_HEIGHT, level1Height = lift.frontLevels[0].height;
-  const double frontAngle = lift.FRONT_ANGLE, backLevel5 = lift.backLevels[4].height, backAngle = lift.backLevels[4].armAngle;
-  const int pushTime = lift.matchloadPushTime;
-  bool goal2Pin2 = goal == GOAL2_FRONT && level == 1;
-  bool goal1Pin5 = goal == GOAL1_BACK && level == 5;
-  if (goal2Pin2) {
-    lift.MATCHLOADING_HEIGHT += GOAL2_PIN2_PICKUP_UP;
-    // From where the arm really held at the last grab.  More than 6 deg off FRONT_ANGLE isn't the hardstop
-    double held = std::abs(matchloadArmDeg - frontAngle) <= 6 ? matchloadArmDeg : frontAngle;
-    lift.FRONT_ANGLE = held - GOAL2_PIN2_ARM_DOWN;
-    lift.matchloadPushTime = 0;  // no hardstop at this angle - don't push past it
-    lift.frontLevels[0].height += GOAL2_PIN2_SCORE_UP;
-  }
-  if (goal1Pin5) {
-    lift.backLevels[4].height += GOAL1_PIN5_HEIGHT_UP;
-    lift.backLevels[4].armAngle -= GOAL1_PIN5_ARM_DOWN;
-  }
-
-  toLoader(!goal2Pin2);  // goal 2's front LEVEL_1 pickup angle has no hardstop to stop a full-power swing
+  toLoader();
   loaderGrab();
 
   if (goal == GOAL2_FRONT) {
     // Facing the loader, goal 2's front is behind and to the left - back out, turn, and drive at it
     startMove({Move::DRIVE, -12, 0, 0, 0, 1500, CURVE_V, false});
     waitUntilTraveled(PULL_OUT_IN);
-    setLevel(level, false);
+    lift.setLevel(level, false);
     waitForMotion();
     Pose approach = along(G2_FRONT, -FRONT_STRAIGHT_IN);
     turnToPoint(approach.x, approach.y, 1, 1200);
     boomerang(approach.x, approach.y, 1, G2_FRONT.heading, DLEAD, 2000, false, CURVE_V);
-    liftWait("lift to goal 2 front level", 2000);
-    if (level == 1) lift.setPivot(lift.frontLevels[0].armAngle + GOAL2_PIN2_ARM_UP);
+    liftWait("lift to goal 2 front level", 2000, true);
     moveToPoint(G2_FRONT.x, G2_FRONT.y, 1, 2000, true, FRONT_V);
     scorePin();
   } else {
@@ -348,48 +321,17 @@ void matchloadCycle(Goal goal, int level) {
     Pose approach = along(target, STRAIGHT_IN);
     startMove({Move::BOOMERANG, approach.x, approach.y, -1, target.heading, 3000, CURVE_V, false});
     waitUntilTraveled(PULL_OUT_IN);
-    setLevel(level, true);
+    lift.setLevel(level, true);
     waitForMotion();
-    liftWait("lift to back level", 3000);  // usually there already - the curve takes longer than the lift
+    liftWait("lift to back level", 3000, true);  // usually there already - the curve takes longer than the lift
     backIntoGoal(target);
     scorePin();
   }
-
-  if (goal2Pin2) {
-    lift.MATCHLOADING_HEIGHT = matchloadHeight;
-    lift.frontLevels[0].height = level1Height;
-    lift.FRONT_ANGLE = frontAngle;
-    lift.matchloadPushTime = pushTime;
-  }
-  if (goal1Pin5) {
-    lift.backLevels[4].height = backLevel5;
-    lift.backLevels[4].armAngle = backAngle;
-  }
-}
-
-// Goal 2's first front pin goes on with the lift partway up (level 0 in the old code) and is let go, not scored
-void goal2FirstPin() {
-  telemetry.step("matchload goal 2 front level 0");
-  toLoader(true);
-  loaderGrab();
-
-  startMove({Move::DRIVE, -12, 0, 0, 0, 1500, CURVE_V, false});
-  waitUntilTraveled(PULL_OUT_IN);
-  lift.setHeight(750);
-  lift.setPivot(268);
-  waitForMotion();
-  Pose approach = along(G2_FRONT, -FRONT_STRAIGHT_IN);
-  turnToPoint(approach.x, approach.y, 1, 1200);
-  boomerang(approach.x, approach.y, 1, G2_FRONT.heading, DLEAD, 2000, false, CURVE_V);
-  moveToPoint(G2_FRONT.x, G2_FRONT.y, 1, 2000, true, FRONT_V);
-  lift.setHeight(500);
-  pros::delay(250);
-  claw.open();
-  pros::delay(200);
 }
 
 // ---------------------------------------------------------------------------
-// Opening: preload on goal 1, then the two ground pins onto goal 1 at LEVEL_1 and LEVEL_2
+// Opening: preload on goal 1 at LEVEL_1, then the two ground pins onto goal 1 at LEVEL_2 and LEVEL_3, all from the
+// front
 // ---------------------------------------------------------------------------
 
 void opening() {
@@ -402,47 +344,46 @@ void opening() {
   // Off the wall turning to face up the field (old: back 15.8 in, stop, turn 87, stop), then curve onto goal 1
   telemetry.step("preload to goal 1");
   startMove({Move::SWING, 0, 0, -1, 90, 1200, DRIVE_V, false});
-  lift.setHeight(320);
   waitUntilTurned(PRELOAD_ARM_TURN_DEG);
-  lift.setPivot(295);
+  lift.setLevel(Lift::LEVEL_1, false);
   waitForMotion();
   boomerang(PRELOAD.x, PRELOAD.y, 1, PRELOAD.heading, DLEAD, 2500, true, DRIVE_V);
-  liftWait("preload height", 750, true);
+  liftWait("preload LEVEL_1", 750, true);
   pros::delay(PRELOAD_SETTLE_MS);
   claw.open();
   pros::delay(200);  // let it go before backing off
   resetPositionFront();
 
-  telemetry.step("ground pin 1 -> goal 1 LEVEL_1");
-  lift.matchloadDriver();
+  telemetry.step("ground pin 1 -> goal 1 LEVEL_2");
+  matchload();
   backOffToward(PIN1.x, PIN1.y);
   claw.autocloseAt(PIN1.x, PIN1.y, PIN_TIMEOUT_MS, 1.5);
   moveToPointSlowdown(PIN1.x, PIN1.y, 1, 2000, SLOW_IN, DRIVE_V, PIN_V);
   while (claw.waiting()) pros::delay(10);
   pros::delay(GRIP_MS);
-  lift.set(Lift::LEVEL_1);
+  lift.setLevel(Lift::LEVEL_2, false);
   turnToPoint(PIN1_SCORE_AIM.x, PIN1_SCORE_AIM.y, 1, 1200);  // the lift's still going up - the turn covers it
   driveTo(PIN1_SCORE_IN - SLOW_IN, 2000, false, DRIVE_V);
-  driveTo(SLOW_IN, 1000, true, LEVEL1_V);
+  driveTo(SLOW_IN, 1000, true, LEVEL2_V);
   lift.score();
-  liftWait("score LEVEL_1", 1000);
+  liftWait("score LEVEL_2", 1000);
 
-  telemetry.step("ground pin 2 -> goal 1 LEVEL_2");
+  telemetry.step("ground pin 2 -> goal 1 LEVEL_3");
   // Straight back and a settled turn - a reverse arc here (backOffToward) swings ~35 deg past and is no faster
   driveTo(-8, 1000, false, DRIVE_V);
-  lift.matchloadDriver();
+  matchload();
   claw.open();
   turnToPoint(PIN2_TURN.x, PIN2_TURN.y, 1, 1000);
   claw.autocloseAt(PIN2.x, PIN2.y, PIN_TIMEOUT_MS, 1.5);
   moveToPointSlowdown(PIN2.x, PIN2.y, 1, 2000, SLOW_IN, DRIVE_V, PIN_V);
   while (claw.waiting()) pros::delay(10);
   pros::delay(GRIP_MS);
-  lift.set(Lift::LEVEL_2);
+  lift.setLevel(Lift::LEVEL_3, false);
   turnToPoint(PIN2_SCORE_AIM.x, PIN2_SCORE_AIM.y, 1, 1200);
   driveTo(PIN2_SCORE_IN, 2500, true, 7);
-  liftWait("lift to LEVEL_2", 1000);
+  liftWait("lift to LEVEL_3", 1000, true);
   lift.score();
-  liftWait("score LEVEL_2", 1200);
+  liftWait("score LEVEL_3", 1200);
   pros::delay(GOAL1_PIN3_AFTER_SCORE_MS);
 }
 
@@ -481,11 +422,9 @@ void park() {
 
 void skills() {
   // Skills lift and drive settings - put back at the end, for driver
-  const double normalPushTolerance = lift.matchloadPushTolerance;
   const int normalDropSpeed = lift.scoreDropSpeed;
   const int normalReleaseMs = lift.scoreReleaseTime;
   const double normalMinOutput = min_output;
-  lift.matchloadPushTolerance = 1;
   lift.scoreDropSpeed = SCORE_DROP_SPEED;
   lift.scoreReleaseTime = RELEASE_MS;
   lift.pivotSpeed = 127;
@@ -494,16 +433,15 @@ void skills() {
   opening();
   resetPositionLeft();
   resetPositionBack();
-  matchloadCycle(GOAL1_BACK, 3);
-  matchloadCycle(GOAL1_BACK, 4);
-  matchloadCycle(GOAL1_BACK, 5);
-  goal2FirstPin();
-  matchloadCycle(GOAL2_FRONT, 1);
-  matchloadCycle(GOAL2_BACK, 2);
-  matchloadCycle(GOAL2_BACK, 3);
+  matchloadCycle(GOAL1_BACK, Lift::LEVEL_4);
+  matchloadCycle(GOAL1_BACK, Lift::LEVEL_5);
+  matchloadCycle(GOAL1_BACK, Lift::LEVEL_6);
+  matchloadCycle(GOAL2_FRONT, Lift::LEVEL_1);
+  matchloadCycle(GOAL2_FRONT, Lift::LEVEL_2);
+  matchloadCycle(GOAL2_BACK, Lift::LEVEL_3);
+  matchloadCycle(GOAL2_BACK, Lift::LEVEL_4);
   park();
 
-  lift.matchloadPushTolerance = normalPushTolerance;
   lift.scoreDropSpeed = normalDropSpeed;
   lift.scoreReleaseTime = normalReleaseMs;
   min_output = normalMinOutput;
