@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 
@@ -23,7 +24,8 @@ void runAutonomous() {
   // Runs the routine picked on the Brain screen (or with the controller arrows while disabled).
   // Add routines to the list in runPreAutonomous() below.
   telemetry.autonStart(selectedAutonName());
-  runSelectedAuton();
+  // runSelectedAuton();
+  sawp();
   telemetry.autonEnd();
 }
 
@@ -122,6 +124,60 @@ static void liftInfo(char* text, int size) {
   snprintf(text, size, "lift %7.1f   lift rpm %9s   arm %6.1f", lift.height(), rpm, lift.armAngle());
 }
 
+// Power of each drive motor for the Brain screen, in watts: the average of every 20 readings, like the lift's speed.
+// driveWatts[side][motor] - side 0 is left_chassis and 1 right_chassis, and the motors are in the order
+// src/rw-config.cpp lists them (front, middle, back). NAN while that motor's unplugged
+static const int DRIVE_MOTORS_SHOWN = 4;  // per side - a fifth wouldn't fit on the line
+static std::atomic<double> driveWatts[2][DRIVE_MOTORS_SHOWN];
+
+static int driveMotorsShown(const pros::MotorGroup& side) {
+  return std::min(static_cast<int>(side.size()), DRIVE_MOTORS_SHOWN);
+}
+
+static void driveWattsTask() {
+  pros::MotorGroup* sides[2] = {&left_chassis, &right_chassis};
+  double sum[2][DRIVE_MOTORS_SHOWN] = {};  // each motor's readings since its number last changed, added up
+  int count[2][DRIVE_MOTORS_SHOWN] = {};   // how many readings that is
+  while (true) {
+    for (int s = 0; s < 2; s++) {
+      for (int m = 0; m < driveMotorsShown(*sides[s]); m++) {
+        double watts = sides[s]->get_power(m);  // PROS_ERR_F (infinity) while the motor's unplugged
+        if (!std::isfinite(watts)) {
+          driveWatts[s][m] = NAN;
+          sum[s][m] = 0;
+          count[s][m] = 0;
+        } else {
+          sum[s][m] += watts;
+          if (++count[s][m] >= 20) {
+            driveWatts[s][m] = sum[s][m] / count[s][m];
+            sum[s][m] = 0;
+            count[s][m] = 0;
+          }
+        }
+      }
+    }
+    pros::delay(10);
+  }
+}
+
+// The line under the lift's on the Brain screen: the watts each drive motor is drawing, left side then right, each
+// side front to back. "--" is a motor that's unplugged
+static void driveWattsInfo(char* text, int size) {
+  pros::MotorGroup* sides[2] = {&left_chassis, &right_chassis};
+  int length = snprintf(text, size, "drive W");
+  for (int s = 0; s < 2; s++) {
+    if (length < size) length += snprintf(text + length, size - length, "   %c", s == 0 ? 'L' : 'R');
+    for (int m = 0; m < driveMotorsShown(*sides[s]); m++) {
+      if (length >= size) return;  // full
+      double watts = driveWatts[s][m];
+      if (std::isnan(watts))
+        length += snprintf(text + length, size - length, "   --");
+      else
+        length += snprintf(text + length, size - length, "%5.1f", watts);
+    }
+  }
+}
+
 // One short buzz: the IMU calibrated. Three long ones: it didn't (unplugged, or on the wrong port) - the robot
 // can't hold a heading, so don't run an auton. The controller takes one message per 50 ms and drops anything sent
 // sooner (the selector prints the auton's name at about the same time), so this tries until one gets through
@@ -133,8 +189,8 @@ static void rumbleImuResult(bool calibrated) {
 }
 
 void runPreAutonomous() {
-  // Set claw angle piston (port 'H') to true at startup (matches Bottom Front / matchload)
-  clawPivotPiston.set(true);
+  // Claw angle piston (port 'H') off at startup - the opposite of Bottom Front / the B matchload, which turn it on
+  clawPivotPiston.set(false);
 
   // Calibrate the inertial sensor and wait for it (about 2 seconds). reset() gives 1 only when the sensor is there
   // and finished calibrating
@@ -144,6 +200,7 @@ void runPreAutonomous() {
   pros::Task([] { lift.liftControl(); }, "lift");
   pros::Task([] { claw.clawControl(); }, "claw");  // autoclose waits
   pros::Task([] { liftRpmTask(); }, "lift rpm");   // for the Brain screen
+  pros::Task([] { driveWattsTask(); }, "drive watts");  // for the Brain screen
 
   // Zero tracking wheels before odometry starts so readings begin cleanly at 0
   if (using_horizontal_tracker) horizontal_tracker.reset_position();
@@ -158,12 +215,14 @@ void runPreAutonomous() {
 
   // Autonomous routines for the selector, in the order they appear on the Brain screen
   addRoutine("Skills", skills);
+  addRoutine("SAWP", sawp);
   addRoutine("Tuning Test", exampleAuton);
   addRoutine("Odom Test", exampleAuton2);
   addRoutine("Path Example", pathExample);
   addRoutine("Profiled Example", profiledExample);
   addRoutine("Drive Calibration", calibrateDrive);  // For the simulator (see the docs: Simulator > Calibrating)
-  setSelectorInfo(liftInfo);  // lift height, lift rpm and arm angle on the selector screen
+  setSelectorInfo(liftInfo);           // lift height, lift rpm and arm angle on the selector screen
+  setSelectorInfo(driveWattsInfo, 2);  // under it, the watts of each drive motor
   startAutonSelector();
 
   telemetry.start();  // after everything it reads: the devices and subsystems above

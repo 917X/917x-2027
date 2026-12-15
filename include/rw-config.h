@@ -20,8 +20,10 @@ extern Lift lift;
 extern Claw claw;
 extern DistReset distReset;  // distance resets that log - not called anywhere yet (see subsystem/dist_reset.hpp)
 
-// Your autonomous routines (src/rw-autons.cpp, src/skills.cpp). Add each one to the selector in src/rw-user.cpp
+// Your autonomous routines (src/rw-autons.cpp, src/skills.cpp, src/sawp.cpp). Add each one to the selector in
+// src/rw-user.cpp
 void skills();
+void sawp();
 void exampleAuton();
 void exampleAuton2();
 void pathExample();

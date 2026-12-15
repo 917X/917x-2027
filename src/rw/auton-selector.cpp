@@ -23,8 +23,9 @@ const uint32_t white = 0xFFFFFF, black = 0x000000, selected_color = 0x1E8C3A, bu
 int buttonX(int index) { return 5 + (index % 3) * 158; }
 int buttonY(int index) { return button_top + (index / 3) * button_spacing; }
 
-// 917X addition, not part of RW-Template: writes the extra line on the selector screen (see setSelectorInfo)
-void (*selector_info)(char* text, int size) = nullptr;
+// 917X addition, not part of RW-Template: write the extra lines on the selector screen (see setSelectorInfo)
+const int max_info_lines = 2;
+void (*selector_info[max_info_lines])(char* text, int size) = {nullptr, nullptr};
 
 /*
  * addAuton
@@ -48,13 +49,25 @@ void addAuton(const char* name, void (*routine)()) {
  * 917X addition, not part of RW-Template: adds a line of your own text to the selector screen,
  * under the position line. Call it in runPreAutonomous(), before startAutonSelector().
  * - write: Fills text (size characters; 58 fit on the screen) with the line. Called 5 times a second.
+ * - line: 1 (the default) is the line right under the position line, 2 the one under that.
  */
-void setSelectorInfo(void (*write)(char* text, int size)) {
-  selector_info = write;
-  // Room for the line: the button rows start 16 px lower and are 4 px shorter
-  button_top = 66;
-  button_height = 38;
-  button_spacing = 43;
+void setSelectorInfo(void (*write)(char* text, int size), int line) {
+  if (line < 1 || line > max_info_lines) {
+    printf("setSelectorInfo: the selector has lines 1 and %d, so line %d wasn't added\n", max_info_lines, line);
+    return;
+  }
+  selector_info[line - 1] = write;
+  if (selector_info[1] != nullptr) {
+    // Room for both lines: the button rows start 34 px lower and are 8 px shorter
+    button_top = 84;
+    button_height = 34;
+    button_spacing = 39;
+  } else {
+    // Room for one line: the button rows start 16 px lower and are 4 px shorter
+    button_top = 66;
+    button_height = 38;
+    button_spacing = 43;
+  }
 }
 
 /*
@@ -166,12 +179,13 @@ void autonSelectorThread() {
         snprintf(text, sizeof(text), "MCL %.1fin %.1fms ", mcl_spread, mcl_cycle_msec);
         hw::screenText(276, 42, false, white, black, text);
       }
-      // 917X addition: the line from setSelectorInfo(), padded so a shorter one leaves nothing behind
-      if (selector_info != nullptr) {
+      // 917X addition: the lines from setSelectorInfo(), padded so a shorter one leaves nothing behind
+      for (int i = 0; i < max_info_lines; i++) {
+        if (selector_info[i] == nullptr) continue;
         char info[64] = "";
-        selector_info(info, sizeof(info));
+        selector_info[i](info, sizeof(info));
         snprintf(text, sizeof(text), "%-58.58s", info);
-        hw::screenText(8, 60, false, white, black, text);
+        hw::screenText(8, 60 + 18 * i, false, white, black, text);
       }
     }
 
