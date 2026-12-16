@@ -22,26 +22,29 @@ struct Pose {
 // ---------------------------------------------------------------------------
 // Field positions
 // ---------------------------------------------------------------------------
-constexpr Pose START{-0.5, -63.25, 180};      // against the wall at the spinner.  Old (-0.5, -65)
-constexpr Pose PRELOAD{18.2, -47.45, 90};     // setting the preload on goal 1 from the front.  Old (18.2, -49.2)
-constexpr Pose PIN1{24.25, -29.75, 0};        // ground pin 1, robot center at the grab.  Old (26, -31.5)
-constexpr Pose PIN1_SCORE_AIM{26.95, -46.25, 0};  // turn toward this, then drive into goal 1.  Old (28.7, -48)
-constexpr double PIN1_SCORE_IN = 20;
-constexpr Pose PIN2_TURN{47.25, -47.25, 0};   // turn toward this, then to the pin.  Old (49, -49)
-constexpr Pose PIN2{48.55, -50.55, 0};        // ground pin 2.  Old (50.3, -52.3), then 2 in on
+constexpr Pose START{-0.5, -63.25, 180};          // against the wall at the spinner.  Old (-0.5, -65)
+constexpr Pose PRELOAD{25.2, -45.45, 90};         // setting the preload on goal 1 from the front.  Old (18.2, -49.2)
+constexpr Pose PIN1{27.25, -26.75, 0};            // ground pin 1, robot center at the grab.  Old (26, -31.5)
+constexpr Pose PIN1_SCORE_AIM{28.95, -46.25, 0};  // turn toward this, then drive into goal 1.  Old (28.7, -48)
+constexpr double PIN1_SCORE_IN = 12;
+constexpr double PIN1_SLOW_IN = 5;   // slowing down before goal 1 - meets it at ~30 in/s in the simulator (old: 32-35)
+constexpr Pose PIN2_TURN{47.25, -47.25, 0};       // turn toward this, then to the pin.  Old (49, -49)
+constexpr Pose PIN2{48.55, -50.55, 0};            // ground pin 2.  Old (50.3, -52.3), then 2 in on
 constexpr Pose PIN2_SCORE_AIM{29.25, -53.95, 0};  // old (31, -55.7)
 constexpr double PIN2_SCORE_IN = 24;
+constexpr double PIN2_SLOW_IN = 12;  // ~27 in/s (old: one 7 V drive, ~15 in/s but 260 ms later).  Longer is gentler
 
-constexpr double LANE_X = 59.25;              // the loader lane.  Old 61
-constexpr double LANE_TOP_Y = -42;            // curves into the loader hand off to the straight here
-constexpr double LOADER_CONTACT_Y = -56.85;   // odom y pressed against the loader with a pin.  Old -58.6
-constexpr double LOADER_PAST_IN = 2;          // the drive into the loader aims this far past contact
+constexpr double LANE_X = 59.25;             // the loader lane.  Old 61
+constexpr double LANE_TOP_Y = -42;           // curves into the loader hand off to the straight here
+constexpr double LOADER_CONTACT_Y = -56.85;  // odom y pressed against the loader with a pin.  Old -58.6
+constexpr double LOADER_PAST_IN = 2;         // the drive into the loader aims this far past contact
 
 // Backed against a goal - where run 329's robot stopped against it, not the old code's targets
 constexpr Pose G1_BACK{23.45, -45.35, 95};    // old ~(25.2, -47.1)
 constexpr Pose G2_BACK{47.85, -22.75, 161};   // old (49.6, -24.5)
 constexpr Pose G2_FRONT{49.75, -29.25, 330};  // setting a pin on goal 2 from the front.  Old (51.5, -31)
 constexpr double GOAL_PAST_IN = 2;            // back-ins aim this far past contact and stop on it
+constexpr double FRONT_PAST_IN = 0.75;        // driveIntoGoal() aims this far past - meets the goal nearly slowed down
 constexpr double STRAIGHT_IN = 10;            // straight run at the end of each curve into a goal
 constexpr double FRONT_STRAIGHT_IN = 8;       // goal 2 front: the curve lines up this far out, then the slow straight.
                                               // Closer and the straight's inside moveToPoint's 8 in no-steer zone - the
@@ -50,7 +53,7 @@ constexpr double FRONT_BACK_OFF_IN = 6;       // back off goal 2's front before 
 constexpr double REVERSE_CURVE_ROOM_IN = 15;  // backing round to face down the lane takes this much room across
 constexpr double FRONT_HANDOFF_DOWN_IN = 6;   // ...and from there hands off to the straight this far below LANE_TOP_Y
 
-constexpr Pose PARK_CLEAR{52.25, -32.15, 0};  // off goal 2 before curving up the side.  Old: 13 in forward
+constexpr Pose PARK_CLEAR{52.25, -32.15, 0};    // off goal 2 before curving up the side.  Old: 13 in forward
 constexpr Pose PARK_WALL_APPROACH{61.5, 8, 0};  // old (68.4, 10) - stays off the wall, it jammed at old x 67
 constexpr double PARK_SPINNER_PUSH_IN = 8;
 constexpr double PARK_BACK_IN = 52;
@@ -58,35 +61,36 @@ constexpr double PARK_BACK_IN = 52;
 // ---------------------------------------------------------------------------
 // Speeds (volts) and timing
 // ---------------------------------------------------------------------------
-constexpr double CURVE_V = 10;      // curves between the goals and the loader, and the fast part of the straights after
-constexpr double DRIVE_V = 12;      // straight runs and in-place turns in the opening
+constexpr double CURVE_V = 10;  // curves between the goals and the loader, and the fast part of the straights after
+constexpr double DRIVE_V = 12;  // straight runs and in-place turns in the opening
 // Contact speeds - the last SLOW_IN before the loader, a goal or a pin.  The rest of each straight is at CURVE_V or
 // DRIVE_V, so the robot hits things exactly as hard as before and only gets there sooner
-constexpr double LOADER_V = 4.5;    // into the loader.  Old code: 40 of 127 (3.8 V)
-constexpr double BACK_IN_V = 5.5;   // back into a goal.  Old code: 50 of 127 (4.7 V) for the last 12 in
-constexpr double FRONT_V = 4.5;     // setting a pin from the front.  Old code: 40 of 127 (3.8 V) for the last 8 in
-constexpr double PIN_V = 6.5;       // onto a ground pin - the claw autoclose was tuned at the old 70 of 127 (6.6 V)
-constexpr double LEVEL2_V = 8;      // into goal 1's front scoring LEVEL_2.  Old code: 85 of 127 (8 V) the whole way
-constexpr double SLOW_IN = 3;       // slows from 10-12 V in under 2 in.  The loader's ~3 in longer: the curve onto the
-                                    // lane hands off ~3 in early
+constexpr double LOADER_V = 4.5;   // into the loader.  Old code: 40 of 127 (3.8 V)
+constexpr double BACK_IN_V = 5.5;  // back into a goal.  Old code: 50 of 127 (4.7 V) for the last 12 in
+constexpr double FRONT_V = 4.5;    // setting a pin from the front.  Old code: 40 of 127 (3.8 V) for the last 8 in
+constexpr double PIN_V = 6.5;      // onto a ground pin - the claw autoclose was tuned at the old 70 of 127 (6.6 V)
+constexpr double LEVEL2_V = 8;     // the last PIN1_SLOW_IN into goal 1 for LEVEL_2.  Old code: 85 of 127 (8 V)
+constexpr double LEVEL3_V = 7;     // the last PIN2_SLOW_IN into goal 1 for LEVEL_3.  Old code: 7 V the whole way
+constexpr double SLOW_IN = 3;      // slows from 10-12 V in under 2 in.  The loader's ~3 in longer: the curve onto the
+                                   // lane hands off ~3 in early
 constexpr double DLEAD = 0.55;
 constexpr double SKILLS_MIN_OUTPUT = 5;  // chained motions hand off at this - the template's 10 overshoots the slow straights
 
 constexpr int SPINNER_MS = 550;
-constexpr int GRIP_MS = 150;            // claw closed -> pull the pin out.  The drive keeps pushing in meanwhile
-constexpr int LOADER_TIMEOUT_MS = 1800; // no pin by then -> close and pull out anyway
+constexpr int GRIP_MS = 150;             // claw closed -> pull the pin out.  The drive keeps pushing in meanwhile
+constexpr int LOADER_TIMEOUT_MS = 1800;  // no pin by then -> close and pull out anyway
 constexpr int PIN_TIMEOUT_MS = 1500;
-constexpr double PULL_OUT_IN = 4;       // the pin's clear of the loader -> start the lift
-constexpr double ARM_CLEAR_IN = 3;     // off a goal this far -> swing the arm for the loader without dragging the pin
-constexpr double BACK_OFF_STRAIGHT_IN = 3;  // straight off a goal's front before reverse-arcing round to the next pin
+constexpr double PULL_OUT_IN = 4;            // the pin's clear of the loader -> start the lift
+constexpr double ARM_CLEAR_IN = 3;           // off a goal this far -> swing the arm for the loader without dragging the pin
+constexpr double BACK_OFF_STRAIGHT_IN = 3;   // straight off a goal's front before reverse-arcing round to the next pin
 constexpr double PRELOAD_ARM_TURN_DEG = 40;  // swinging off the start wall: the front's clear of it -> swing the arm out
 constexpr int SETTLE_BEFORE_SCORE_MS = 100;
-constexpr int AFTER_SCORE_MS = 50;     // claw open RELEASE_MS + this before driving off, so it doesn't drag the pin
-constexpr int PRELOAD_SETTLE_MS = 200; // at goal 1 with the preload, before letting go
+constexpr int AFTER_SCORE_MS = 50;              // claw open RELEASE_MS + this before driving off, so it doesn't drag the pin
+constexpr int PRELOAD_SETTLE_MS = 200;          // at goal 1 with the preload, before letting go
 constexpr int GOAL1_PIN3_AFTER_SCORE_MS = 450;  // goal 1's LEVEL_3 ground pin, before backing off.  Old code: was 200
-constexpr int RELEASE_MS = 120;         // lift.scoreReleaseTime during skills
+constexpr int RELEASE_MS = 120;                 // lift.scoreReleaseTime during skills
 constexpr int SCORE_DROP_SPEED = 90;
-constexpr int STOPPED_MS = 60;          // back-in: under STOPPED_IPS this long counts as against the goal
+constexpr int STOPPED_MS = 60;  // back-in: under STOPPED_IPS this long counts as against the goal
 constexpr double STOPPED_IPS = 1.5;
 constexpr double GRAB_TOLERANCE_IN = 2.0;  // closes this close to loader contact if the sensor hasn't already
 constexpr double ARM_DOWN_TOLERANCE = 5;   // arm degrees from FRONT_ANGLE that count as down for the loader
@@ -122,7 +126,9 @@ void backOffToward(double x, double y) {
 // runAsync() takes a plain function, so the running motion's numbers go through here.  Only changed after
 // waitForMotion(), so the motion has read them by then
 struct Move {
-  enum Kind { BOOMERANG, DRIVE, SWING } kind;
+  enum Kind { BOOMERANG,
+              DRIVE,
+              SWING } kind;
   double x, y;
   int dir;
   double a, time, volts;
@@ -170,8 +176,24 @@ void backIntoGoal(Pose goal) {
   Pose aim = along(goal, -GOAL_PAST_IN);
   correct_angle = goal.heading;  // driveTo holds this heading
   double fastIn = std::hypot(aim.x - x_pos, aim.y - y_pos) - GOAL_PAST_IN - SLOW_IN;
-  if (fastIn > 0 && driveUntilStopped(-fastIn, CURVE_V, false)) return;  // met the goal early
+  if (fastIn > 0 && driveUntilStopped(-fastIn, CURVE_V, false)) {
+    stopChassis(pros::MotorBrake::hold);  // met the goal early - a chained drive keeps its voltage when it's cancelled
+    return;
+  }
   driveUntilStopped(-std::hypot(aim.x - x_pos, aim.y - y_pos), BACK_IN_V, true);
+}
+
+// Straight ahead (holding correct_angle) into a goal contactIn away, like backIntoGoal() backs into one: DRIVE_V to
+// slowIn short of it, then a drive that slows down onto FRONT_PAST_IN past contact at up to slowVolts, stopping once
+// it's stopped against the goal.  The goal's in the way of where that drive settles, so it never drives back off the
+// goal the way one that settles on contactIn does when it coasts past.  slowIn sets how hard it meets the goal
+void driveIntoGoal(double contactIn, double slowIn, double slowVolts) {
+  double fastIn = contactIn - slowIn;
+  if (fastIn > 0 && driveUntilStopped(fastIn, DRIVE_V, false)) {
+    stopChassis(pros::MotorBrake::hold);  // met the goal early - a chained drive keeps its voltage when it's cancelled
+    return;
+  }
+  driveUntilStopped(std::min(contactIn, slowIn) + FRONT_PAST_IN, slowVolts, true);
 }
 
 // Into the loader from wherever the curve handed off, in three chained stages: a boomerang onto the lane square to
@@ -291,12 +313,15 @@ void scorePin() {
 // Matchload cycles
 // ---------------------------------------------------------------------------
 
-enum Goal { GOAL1_BACK, GOAL2_BACK, GOAL2_FRONT };
+enum Goal { GOAL1_BACK,
+            GOAL2_BACK,
+            GOAL2_FRONT };
 
 void matchloadCycle(Goal goal, Lift::LiftState level) {
   char name[48];
   snprintf(name, sizeof(name), "matchload %s %s",
-           goal == GOAL1_BACK ? "goal 1 back" : goal == GOAL2_BACK ? "goal 2 back" : "goal 2 front",
+           goal == GOAL1_BACK ? "goal 1 back" : goal == GOAL2_BACK ? "goal 2 back"
+                                                                   : "goal 2 front",
            Lift::stateName(level));
   telemetry.step(name);
 
@@ -343,11 +368,11 @@ void opening() {
 
   // Off the wall turning to face up the field (old: back 15.8 in, stop, turn 87, stop), then curve onto goal 1
   telemetry.step("preload to goal 1");
-  startMove({Move::SWING, 0, 0, -1, 90, 1200, DRIVE_V, false});
+  startMove({Move::SWING, 0, 0, -1, 127, 800, DRIVE_V, false});
   waitUntilTurned(PRELOAD_ARM_TURN_DEG);
   lift.setLevel(Lift::LEVEL_1, false);
   waitForMotion();
-  boomerang(PRELOAD.x, PRELOAD.y, 1, PRELOAD.heading, DLEAD, 2500, true, DRIVE_V);
+  boomerang(PRELOAD.x, PRELOAD.y, 1, PRELOAD.heading, DLEAD, 2750, true, DRIVE_V);
   liftWait("preload LEVEL_1", 750, true);
   pros::delay(PRELOAD_SETTLE_MS);
   claw.open();
@@ -363,8 +388,7 @@ void opening() {
   pros::delay(GRIP_MS);
   lift.setLevel(Lift::LEVEL_2, false);
   turnToPoint(PIN1_SCORE_AIM.x, PIN1_SCORE_AIM.y, 1, 1200);  // the lift's still going up - the turn covers it
-  driveTo(PIN1_SCORE_IN - SLOW_IN, 2000, false, DRIVE_V);
-  driveTo(SLOW_IN, 1000, true, LEVEL2_V);
+  driveIntoGoal(PIN1_SCORE_IN, PIN1_SLOW_IN, LEVEL2_V);
   lift.score();
   liftWait("score LEVEL_2", 1000);
 
@@ -375,12 +399,12 @@ void opening() {
   claw.open();
   turnToPoint(PIN2_TURN.x, PIN2_TURN.y, 1, 1000);
   claw.autocloseAt(PIN2.x, PIN2.y, PIN_TIMEOUT_MS, 1.5);
-  moveToPointSlowdown(PIN2.x, PIN2.y, 1, 2000, SLOW_IN, DRIVE_V, PIN_V);
+  moveToPointSlowdown(PIN2.x, PIN2.y, 1, 5500, SLOW_IN, DRIVE_V, PIN_V);
   while (claw.waiting()) pros::delay(10);
   pros::delay(GRIP_MS);
   lift.setLevel(Lift::LEVEL_3, false);
   turnToPoint(PIN2_SCORE_AIM.x, PIN2_SCORE_AIM.y, 1, 1200);
-  driveTo(PIN2_SCORE_IN, 2500, true, 7);
+  driveIntoGoal(PIN2_SCORE_IN, PIN2_SLOW_IN, LEVEL3_V);
   liftWait("lift to LEVEL_3", 1000, true);
   lift.score();
   liftWait("score LEVEL_3", 1200);
