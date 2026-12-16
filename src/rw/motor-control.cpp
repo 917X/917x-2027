@@ -56,6 +56,9 @@ RW_DEFAULT double distance_sensor_scale = 1.0;     // Multiplies distance readin
 // the carrot to the target to the end heading), so it can want less than heading_correction_*, which holds a fixed
 // heading for driveTo.  The defaults are heading_correction_*'s
 RW_DEFAULT double boomerang_heading_kp = 0.6, boomerang_heading_ki = 0, boomerang_heading_kd = 4;
+// 917X addition: how close (deg) turnToAngle / turnToPoint build turn_ki's integral.  It has to reach past where kp alone
+// stalls - the volts the drive needs to start turning / turn_kp - or the integral never starts.  RW-Template has 3
+RW_DEFAULT double turn_integral_range = 3;
 
 // ============================================================================
 // CHASSIS CONTROL FUNCTIONS
@@ -396,7 +399,7 @@ void turnToAngle(double turn_angle, TurnDirection direction, double time_limit_m
   turn_angle = turnTarget(turn_angle, getInertialHeading(), (int)direction);
   pid.setTarget(turn_angle);
   pid.setIntegralMax(0);  
-  pid.setIntegralRange(3);
+  pid.setIntegralRange(turn_integral_range);
   pid.setSmallBigErrorTolerance(threshold, threshold * 3);
   pid.setSmallBigErrorDuration(50, 250);
   pid.setDerivativeTolerance(threshold * 4.5);
@@ -1121,10 +1124,10 @@ void turnToPoint(double x, double y, int direction, double time_limit_msec) {
 
   pid.setTarget(turn_angle); // Set PID target
   pid.setIntegralMax(0);  
-  pid.setIntegralRange(3);
+  pid.setIntegralRange(turn_integral_range);
 
   pid.setSmallBigErrorTolerance(threshold, threshold * 3);
-  pid.setSmallBigErrorDuration(100, 500);
+  pid.setSmallBigErrorDuration(50, 250);  // 917X: turnToAngle's - RW-Template has 100, 500 here
   pid.setDerivativeTolerance(threshold * 4.5);
 
   // Draw the baseline for visualization

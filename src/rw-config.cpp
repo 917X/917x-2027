@@ -75,7 +75,11 @@ DistReset distReset(&left_sensor, -left_sensor_offsetX,
 // ============================================================================
 
 double distance_kp = 1.1, distance_ki = 0.1, distance_kd = 7;
-double turn_kp = 0.3, turn_ki = 0, turn_kd = 2.5;
+// turn_ki: kp alone is under a volt in the last few degrees - not enough to turn the drive, so a turn can stop short and
+// sit out its settle time or time limit.  The integral builds inside turn_integral_range and clears inside 1 deg or
+// past the target.  The range has to reach past where kp alone stalls (volts to start turning / turn_kp)
+double turn_kp = 0.3, turn_ki = 0.05, turn_kd = 2.5;
+double turn_integral_range = 6;
 double heading_correction_kp = 0.6, heading_correction_ki = 0, heading_correction_kd = 4;
 // Boomerang steering - lower than heading_correction_*: its heading target moves every frame, and kd turns odom noise
 // in where it aims into steering jitter.  0.35 / 2.5 halved the jitter in the simulator with the same accuracy
