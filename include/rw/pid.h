@@ -24,6 +24,10 @@ class PID {
 
   // Reset the sum_error for integral.
   void clearSumError();
+
+  // 917X addition, not part of RW-Template: the next update() takes no derivative - call it when the target jumps,
+  // so the jump doesn't come out as a one-frame kick of kd times the jump
+  void skipDerivative();
   
   // Set the stable time duration as the exit condition check.
   void setSmallBigErrorDuration(double new_small_error_duration, double new_big_error_duration);
@@ -66,6 +70,9 @@ class PID {
 
   // Wether this is the first time to run PID.
   bool first_time;
+
+  // The next update() takes no derivative (skipDerivative()).
+  bool skip_derivative = false;
 
   // PID Coefficient. 
   double kp, ki, kd;

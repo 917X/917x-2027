@@ -26,6 +26,8 @@ extern double wheel_distance_in;
 extern double distance_kp, distance_ki, distance_kd;
 extern double turn_kp, turn_ki, turn_kd;
 extern double heading_correction_kp, heading_correction_ki, heading_correction_kd;
+// 917X addition, not part of RW-Template: boomerang's steering gains (heading_correction_* steers everything else)
+extern double boomerang_heading_kp, boomerang_heading_ki, boomerang_heading_kd;
 extern bool using_horizontal_tracker;
 extern bool using_vertical_tracker;
 extern double horizontal_tracker_dist_from_center;

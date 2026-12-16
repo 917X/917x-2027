@@ -52,6 +52,10 @@ RW_DEFAULT int mcl_particles = 200;                // MCL particle count (more =
 RW_DEFAULT double mcl_max_range = 60;              // MCL ignores distance readings longer than this (inches)
 RW_DEFAULT double distance_sensor_delay_msec = 40; // How far behind the distance sensor readings are (msec)
 RW_DEFAULT double distance_sensor_scale = 1.0;     // Multiplies distance readings (V5 sensors often read 1-3% long)
+// 917X addition: boomerang's steering gains.  Its heading target moves every frame (and jumps where it switches from
+// the carrot to the target to the end heading), so it can want less than heading_correction_*, which holds a fixed
+// heading for driveTo.  The defaults are heading_correction_*'s
+RW_DEFAULT double boomerang_heading_kp = 0.6, boomerang_heading_ki = 0, boomerang_heading_kd = 4;
 
 // ============================================================================
 // CHASSIS CONTROL FUNCTIONS
@@ -1358,7 +1362,7 @@ void boomerang(double x, double y, int dir, double a, double dlead, double time_
   }
 
   PID pid_distance = PID(distance_kp, distance_ki, distance_kd);
-  PID pid_heading = PID(heading_correction_kp, heading_correction_ki, heading_correction_kd);
+  PID pid_heading = PID(boomerang_heading_kp, boomerang_heading_ki, boomerang_heading_kd);
 
   pid_distance.setTarget(0); // Target is dynamically updated
   pid_distance.setIntegralMax(3);  
@@ -1379,6 +1383,7 @@ void boomerang(double x, double y, int dir, double a, double dlead, double time_
   double exit_tolerance = 3;
   bool perpendicular_line = false, prev_perpendicular_line = true;
   double current_angle = 0, hypotenuse = 0, carrot_x = 0, carrot_y = 0;
+  int heading_mode = 0, prev_heading_mode = 0;  // 917X addition: what it steers at - 0 carrot, 1 target, 2 end heading
 
   // Main PID loop for boomerang path
   while ((!pid_distance.targetArrived()) && motionActive(start_time, time_limit_msec)) {
@@ -1403,11 +1408,17 @@ void boomerang(double x, double y, int dir, double a, double dlead, double time_
       scaleToMin(left_output, right_output, min_output);
     }
 
-    // Heading correction logic based on distance to carrot/target
-    if(hypot(carrot_x - x_pos, carrot_y - y_pos) > 8) {
+    // Heading correction logic based on distance to carrot/target.  917X: switching what it steers at jumps the
+    // target - that frame takes no derivative, so the jump isn't a kick
+    heading_mode = hypot(carrot_x - x_pos, carrot_y - y_pos) > 8 ? 0 : hypot(x - x_pos, y - y_pos) > 6 ? 1 : 2;
+    if(heading_mode != prev_heading_mode) {
+      pid_heading.skipDerivative();
+    }
+    prev_heading_mode = heading_mode;
+    if(heading_mode == 0) {
       pid_heading.setTarget(normalizeTarget(radToDeg(atan2(carrot_x - x_pos, carrot_y - y_pos)) + add));
       correction_output = pid_heading.update(current_angle);
-    } else if(hypot(x - x_pos, y - y_pos) > 6) {
+    } else if(heading_mode == 1) {
       pid_heading.setTarget(normalizeTarget(radToDeg(atan2(x - x_pos, y - y_pos)) + add));
       correction_output = pid_heading.update(current_angle);
     } else {

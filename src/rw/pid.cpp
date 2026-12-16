@@ -52,6 +52,10 @@ void PID::clearSumError() {
   sum_error = 0;
 }
 
+void PID::skipDerivative() {
+  skip_derivative = true;
+}
+
 void PID::setDerivativeTolerance(double new_derivative_tolerance) { 
   derivative_tolerance = new_derivative_tolerance;
 }
@@ -104,7 +108,8 @@ double PID::update(double input) {
   proportional = kp * current_error;
   
   // Calculate derivative
-  derivative = kd * (current_error - previous_error); 
+  derivative = skip_derivative ? 0 : kd * (current_error - previous_error);
+  skip_derivative = false;
   
   // Record current error
   previous_error = current_error; 

@@ -77,6 +77,9 @@ DistReset distReset(&left_sensor, -left_sensor_offsetX,
 double distance_kp = 1.1, distance_ki = 0.1, distance_kd = 7;
 double turn_kp = 0.3, turn_ki = 0, turn_kd = 2.5;
 double heading_correction_kp = 0.6, heading_correction_ki = 0, heading_correction_kd = 4;
+// Boomerang steering - lower than heading_correction_*: its heading target moves every frame, and kd turns odom noise
+// in where it aims into steering jitter.  0.35 / 2.5 halved the jitter in the simulator with the same accuracy
+double boomerang_heading_kp = 0.35, boomerang_heading_ki = 0, boomerang_heading_kd = 2.5;
 
 bool heading_correction = true;  // hold heading while stationary
 bool dir_change_start = true;    // true = smoother, false = faster
