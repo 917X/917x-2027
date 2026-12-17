@@ -48,8 +48,8 @@ bool using_horizontal_tracker = true;
 bool using_vertical_tracker = true;
 double horizontal_tracker_dist_from_center = 2.0;  // in, + = behind center
 double horizontal_tracker_diameter = 2.0;
-double vertical_tracker_dist_from_center = 0;      // in, + = right of center
-double vertical_tracker_diameter = 2.75;
+double vertical_tracker_dist_from_center = -0.1875;  // in, + = right of center. Measured 5 1/8 from left side, 5 4/8 from right
+double vertical_tracker_diameter = 2.0;
 
 // Distance sensor face positions from the robot's center (in): X + = right, Y + = forward.
 // Sideways offsets are 0 until measured

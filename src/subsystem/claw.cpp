@@ -25,7 +25,12 @@ void Claw::update() {
     if (static_cast<int32_t>(now - gripUntil) < 0) return;
     mode = IDLE;
     // Only if nothing has moved the lift since - a set() or a button press while it waited wins
-    if (moveLift && lift.state() == liftWaiting) lift.set(liftAfter);
+    if (moveLift && lift.state() == liftWaiting) {
+      if (toHeight)
+        lift.setHeight(heightAfter);
+      else
+        lift.set(liftAfter);
+    }
     if (raiseArm && lift.state() == Lift::MATCHLOADING) lift.set(Lift::LEVEL_2);  // lift straight to L2 after grabbing matchload
     return;
   }
@@ -45,7 +50,7 @@ void Claw::update() {
       telemetry.alert("claw autoclose timed out after %d ms - closed anyway", timeoutMs);
     else
       telemetry.log("CLAW", "autoclose timed out after %d ms - closed", timeoutMs);
-    // A sees-pin grab in driver raises the arm; autocloseThenLift() moves the lift either way
+    // A sees-pin grab in driver raises the arm; autocloseThenLift() / autocloseThenHeight() move the lift either way
     raiseArm = raiseArm && sees;
     if (moveLift || raiseArm) {
       mode = GRIPPING;
@@ -86,6 +91,7 @@ void Claw::start(int timeoutMs, bool closeOnTimeout) {
   speedBased = false;
   raiseArm = false;
   moveLift = false;
+  toHeight = false;
   atPoint = false;
   samples = 0;
   speedIps = 0;
@@ -101,6 +107,15 @@ void Claw::autocloseThenLift(int timeoutMs, Lift::LiftState liftAfter, bool clos
   start(timeoutMs, closeOnTimeout);
   moveLift = true;
   this->liftAfter = liftAfter;
+  liftWaiting = lift.state();
+}
+
+void Claw::autocloseThenHeight(int timeoutMs, double height, bool closeOnTimeout) {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  start(timeoutMs, closeOnTimeout);
+  moveLift = true;
+  toHeight = true;
+  heightAfter = height;
   liftWaiting = lift.state();
 }
 

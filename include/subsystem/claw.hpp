@@ -13,6 +13,7 @@
 //   claw.autoclose(800);                          close on a pin, or after 800 ms
 //   claw.autoclose(800, false);                   same, but a timeout leaves it open
 //   claw.autocloseThenLift(5000, Lift::LEVEL_1);  then the lift goes to LEVEL_1, if it hasn't been moved meanwhile
+//   claw.autocloseThenHeight(4000, 1400);         then the lift goes to height 1400 like lift.setHeight(), same rule
 //   claw.autocloseAt(24, -24, 15000);             close on a pin, within 1 in of (24, -24), or after 15 s
 //   claw.driverAutoclose(5000);                   driver: speed-based grab distance, raises the arm out of the loader
 //
@@ -38,6 +39,7 @@ class Claw {
 
   void autoclose(int timeoutMs, bool closeOnTimeout = true);
   void autocloseThenLift(int timeoutMs, Lift::LiftState liftAfter, bool closeOnTimeout = true);
+  void autocloseThenHeight(int timeoutMs, double height, bool closeOnTimeout = true);
   void autocloseAt(double x, double y, int timeoutMs, double toleranceIn = 1.0);
   void driverAutoclose(int timeoutMs);
   bool waiting();
@@ -66,7 +68,9 @@ class Claw {
   bool closeOnTimeout = true;
   bool speedBased = false;   // driverAutoclose()
   bool raiseArm = false;     // driverAutoclose(): after a grab at MATCHLOADING, the arm goes to AUTOSCORE_LIFT
-  bool moveLift = false;     // autocloseThenLift()
+  bool moveLift = false;     // autocloseThenLift() / autocloseThenHeight()
+  bool toHeight = false;     // autocloseThenHeight(): the lift goes to heightAfter instead of liftAfter
+  double heightAfter = 0;
   Lift::LiftState liftAfter = Lift::ZERO;
   Lift::LiftState liftWaiting = Lift::ZERO;  // the lift's state when it started - it only moves if it's still there
   bool atPoint = false;      // autocloseAt()
