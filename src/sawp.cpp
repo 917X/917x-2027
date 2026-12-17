@@ -50,14 +50,14 @@ void sawp() {
   // boomerang(0,-66,1,180,0.55,2000,true,8);
   driveTo(6,700,false,6);
   turnToAngle(180,500,true,8);
-  driveTo(20,700,true,8);
+  driveTo(18,700,true,8);
   lift.setHeight(0);
   lift.setPivot(813);
   driveTo(-6,700,true,6);
   claw.autocloseThenHeight(4000, 1400);  // closes on the pin (or after 4 s), then the lift goes to 1400
-  moveToPoint(24,-24,-1,2000,true,7);
+  moveToPoint(20,-28,-1,2000,true,7);
   turnToAngle(0,750,true,8);
-  moveToPoint(24,-48,-1,2000,true,8);
+  moveToPoint(18,-47,-1,2000,true,8);
   
 
   
