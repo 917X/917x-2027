@@ -11,21 +11,20 @@ void sawp() {
   setPose(24.5,-57.5,0);
   clawPivotPiston.set(true);
   lift.setHeight(400); //400
-  lift.setPivot(0);
+  lift.setPivot(-10);
   pros::delay(300);
-  lift.setPivot(0);
+  lift.setPivot(-10);
   driveTo(6.5,500,true,4);
-  pros::delay(200);
   lift.setHeight(50);
-  pros::delay(600);
+  pros::delay(400);
   clawPiston.set(true);
   pros::delay(200);
-  lift.setHeight(300);
-  pros::delay(400);
+  lift.setHeight(500);
+  pros::delay(500);
 
   // return;
   lift.setHeight(0);
-  lift.setPivot(800);
+  lift.setPivot(806);
   clawPivotPiston.set(false);
   pros::delay(300);
   clawPiston.set(false);
@@ -39,7 +38,7 @@ void sawp() {
   clawPiston.set(true);
   pros::delay(300);
   clawPiston.set(false);
-  lift.setHeight(1650); //1500
+  lift.setHeight(1700); //1500
   waitForMotion();
   driveTo(4,700,false,4);
   turnToAngle(100,500,false,7);
@@ -52,32 +51,33 @@ void sawp() {
   clawPiston.set(true);
   pros::delay(400);
   // boomerang(0,-66,1,180,0.55,2000,true,8);
-  stall_exit_msec=200;
   driveTo(6,700,false,5);
-  stall_exit_msec=0;
   turnToAngle(180,500,true,8);
   lift.setHeight(100);
-  lift.setPivot(811);
+  lift.setPivot(805);
+  stall_exit_msec=200;
   driveTo(20,700,true,8);
+  stall_exit_msec=0;
   
   driveTo(-6,700,true,6);
-  turnToPoint(21.4,-24.5,-1,750);
+  turnToPoint(22,-23.8,-1,750);
   claw.autocloseThenHeight(4000, 1400,false);  // closes on the pin (or after 4 s), then the lift goes to 1400
-  moveToPoint(21.4,-24.5,-1,2000,true,7);
-  turnToPoint(24.4,-35.3,-1,750);
-  moveToPoint(24.4,-35.3,-1,1000,true,8);
-  lift.setHeight(100);
-  pros::delay(300);
+  moveToPoint(22,-23.8,-1,2000,true,5.5);
+  turnToPoint(24.4,-35,-1,750);
+  lift.setPivot(805);
+  moveToPoint(24.4,-35,-1,1000,true,8);
+  lift.setHeight(1100);
+  pros::delay(700);
   clawPiston.set(true);
-  pros::delay(200);
-  driveTo(14,800,true,5);
+  pros::delay(100);
+  driveTo(14,800,false,5);
   lift.setHeight(0);
   lift.setPivot(811);
   claw.autocloseThenHeight(4000,1700,false);
-  turnToPoint(52,-46,-1,750);
-  moveToPoint(52,-46,-1,2000,true,8);
-  turnToPoint(30,-46,-1,750);
-  moveToPoint(30,-46,-1,1000,true,8);
+  turnToPoint(51,-46,-1,750);
+  moveToPoint(51,-46,-1,2000,true,8);
+  turnToPoint(28,-44,-1,750);
+  moveToPoint(28,-44,-1,1000,true,8);
   
 
   
