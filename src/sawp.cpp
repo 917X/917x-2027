@@ -42,12 +42,13 @@ void sawp() {
   waitForMotion();
   driveTo(4,700,false,4);
   turnToAngle(100,500,false,7);
+  lift.setPivot(800);
   // swing(90,-1,1000,true,8);
   // driveTo(-7,750,true,7);
   moveToPoint(-15.7,-45.2,-1,1800,true,8);  //1800
   // lift.score();
   lift.setHeight(1300);
-  lift.setPivot(790);
+  lift.setPivot(806);
   pros::delay(300);
   clawPiston.set(true);
   pros::delay(400);
@@ -55,7 +56,7 @@ void sawp() {
   driveTo(6,700,false,5);
   turnToAngle(180,500,true,8);
   lift.setHeight(100);
-  lift.setPivot(790);
+  lift.setPivot(800 );
   stall_exit_msec=100;
   driveTo(20,700,true,8);
   stall_exit_msec=0;
@@ -65,10 +66,9 @@ void sawp() {
   claw.autocloseThenHeight(4000, 1400,false);  // closes on the pin (or after 4 s), then the lift goes to 1400
   moveToPoint(13,-35,-1,2000,false,8) ;  //15,-35
   moveToPoint(22,-23.8,-1,2000,true,6);
-  turnToPoint(24.4,-35,-1,750);
-  lift.setPivot(804);
-  lift.setPivot(805);
-  moveToPoint(24.4,-35,-1,1000,true,8);
+  turnToPoint(24.4,-35.5,-1,750);
+  lift.setPivot(798);
+  moveToPoint(24.4,-35.5,-1,1000,true,8);
   lift.setHeight(1000);
   pros::delay(700);
   clawPiston.set(true);
