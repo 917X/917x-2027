@@ -19,8 +19,9 @@ void sawp() {
   pros::delay(400);
   clawPiston.set(true);
   pros::delay(200);
-  lift.setHeight(500);
-  pros::delay(500);
+  lift.setHeight(520);
+  // pros::delay(500);
+  lift.waitUntilCompletion(500);
 
   // return;
   lift.setHeight(0);
@@ -38,49 +39,56 @@ void sawp() {
   clawPiston.set(true);
   pros::delay(300);
   clawPiston.set(false);
-  lift.setHeight(1700); //1500
+  lift.setHeight(1780); //1500
   waitForMotion();
   driveTo(4,700,false,4);
   turnToAngle(100,500,false,7);
-  lift.setPivot(800);
+  lift.setPivot(808);
   // swing(90,-1,1000,true,8);
   // driveTo(-7,750,true,7);
-  moveToPoint(-15.7,-45.2,-1,1800,true,8);  //1800
+  moveToPoint(-15.4,-45.2,-1,1800,true,8);  //1800
   // lift.score();
-  lift.setHeight(1300);
-  lift.setPivot(806);
+  lift.setHeight(1100);
+  lift.setPivot(805);
   pros::delay(300);
   clawPiston.set(true);
-  pros::delay(400);
+  // pros::delay(400);
+  lift.waitUntilCompletion(400);
   // boomerang(0,-66,1,180,0.55,2000,true,8);
   driveTo(6,700,false,5);
   turnToAngle(180,500,true,8);
   lift.setHeight(100);
   lift.setPivot(800 );
   stall_exit_msec=100;
-  driveTo(20,700,true,8);
+  driveTo(20,600,true,8);
   stall_exit_msec=0;
   
   driveTo(-6,700,true,6);
   turnToPoint(22,-23.8,-1,750);
   claw.autocloseThenHeight(4000, 1400,false);  // closes on the pin (or after 4 s), then the lift goes to 1400
-  moveToPoint(13,-35,-1,2000,false,8) ;  //15,-35
+  moveToPoint(12.5,-35,-1,2000,false,8) ;  //15,-35
   moveToPoint(22,-23.8,-1,2000,true,6);
-  turnToPoint(24.4,-35.5,-1,750);
-  lift.setPivot(798);
-  moveToPoint(24.4,-35.5,-1,1000,true,8);
+  turnToPoint(24.4,-35.4,-1,750);
+  lift.setPivot(805);
+  moveToPoint(24.4,-35.4,-1,1000,true,7);
   lift.setHeight(1000);
-  pros::delay(700);
+  lift.setPivot(804);
+  // pros::delay(500);
+  lift.waitUntilCompletion(500);
   clawPiston.set(true);
   pros::delay(100);
-  driveTo(14,800,false,5);
+  driveTo(11,800,false,5);  //14
   lift.setHeight(0);
   lift.setPivot(811);
-  claw.autocloseThenHeight(4000,1700,false);
-  turnToPoint(51,-46,-1,750);
-  moveToPoint(51,-46,-1,2000,true,8);
-  turnToPoint(28,-44,-1,750);
-  moveToPoint(28,-44,-1,1000,true,8);
+  claw.autocloseThenHeight(2000,2000,false);
+  turnToPoint(45.,-40,-1,750);  //51,-46
+  moveToPoint(45.,-40,-1,2000,true,7);  //51,-46 - run 21 grabbed at (44.0,-36.5), 11.8 in before the old endpoint
+  turnToPoint(30.4,-43.2 ,-1,750);
+  lift.setPivot(800);
+  moveToPoint(30.4,-43.2,-1,1000,true,6);
+  lift.setHeight(1700);
+  pros::delay(300);
+  clawPiston.set(true);
   
 
   
