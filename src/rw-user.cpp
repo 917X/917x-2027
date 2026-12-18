@@ -189,8 +189,8 @@ static void rumbleImuResult(bool calibrated) {
 }
 
 void runPreAutonomous() {
-  // Claw angle piston (port 'H') off at startup - the opposite of Bottom Front / the B matchload, which turn it on
-  clawPivotPiston.set(false);
+  // Claw angle piston (port 'H') on at startup, the same as Bottom Front / the B matchload
+  clawPivotPiston.set(true);
 
   // Calibrate the inertial sensor and wait for it (about 2 seconds). reset() gives 1 only when the sensor is there
   // and finished calibrating

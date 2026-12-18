@@ -14,7 +14,7 @@ pros::MotorGroup right_chassis({-8, -9, 20}, pros::MotorGearset::blue);
 
 pros::Imu inertial_sensor(1);
 
-pros::Rotation horizontal_tracker(-21);
+pros::Rotation horizontal_tracker(21);
 pros::Rotation vertical_tracker(10);  // forward = positive degrees
 
 pros::Distance front_sensor(4);
@@ -28,7 +28,7 @@ pros::Rotation liftRotation(-17);       // reversed to match reversed liftMotors
 pros::MotorGroup pivotMotors({11, -15});  // two 5.5W arm motors; port -15 is flipped relative to 11
 pros::Motor toggleMotor(3);        // PLACEHOLDER
 Piston clawPiston('G');       // true = open
-Piston clawPivotPiston('H');  // pivots the claw angle
+Piston clawPivotPiston('H', false);  // pivots the claw angle.  Reversed: the piston's plumbed the other way round
 pros::Distance clawDistance(12);
 
 // Subsystems - after the devices they use
