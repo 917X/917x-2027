@@ -64,7 +64,7 @@ void sawp() {
   stall_exit_msec=0;
   
   driveTo(-6,700,true,6);
-  turnToPoint(22,-23.8,-1,750);
+  turnToPoint(22,-23.8,-1,400);  //750 - the last few deg took ~400 ms to settle, the moveToPoint steers them out
   claw.autocloseThenHeight(4000, 1400,false);  // closes on the pin (or after 4 s), then the lift goes to 1400
   moveToPoint(12.5,-35,-1,2000,false,8) ;  //15,-35
   moveToPoint(22,-23.8,-1,2000,true,6);
@@ -80,12 +80,12 @@ void sawp() {
   driveTo(11,800,false,5);  //14
   lift.setHeight(0);
   lift.setPivot(811);
-  claw.autocloseThenHeight(2000,2000,false);
-  turnToPoint(45.,-40,-1,750);  //51,-46
-  moveToPoint(45.,-40,-1,2000,true,7);  //51,-46 - run 21 grabbed at (44.0,-36.5), 11.8 in before the old endpoint
-  turnToPoint(30.4,-43.2 ,-1,750);
-  lift.setPivot(800);
-  moveToPoint(30.4,-43.2,-1,1000,true,6);
+  claw.autocloseThenHeight(2000,2200,false);
+  turnToPoint(44,-38.9,-1,750);  //45,-40
+  moveToPoint(44,-38.9,-1,2000,true,7);  //45,-40 - run 29 grabbed at (42.0,-36.5) and stopped 3.9 in past it
+  turnToPoint(31.3,-43.2 ,-1,750);
+  lift.setPivot(796);
+  moveToPoint(31.3,-43.2,-1,1000,true,6);
   lift.setHeight(1700);
   pros::delay(300);
   clawPiston.set(true);
