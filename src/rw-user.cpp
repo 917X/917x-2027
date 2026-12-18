@@ -179,6 +179,28 @@ static void driveWattsInfo(char* text, int size) {
   }
 }
 
+// The line under the drive watts on the Brain screen: each motor's temperature in degrees C, read as the line is
+// written (5 times a second; the motors report it in steps of 5). Drive left then right, each side front to back,
+// then the lift's motors and the arm's, in the order src/rw-config.cpp lists them. "--" is a motor that's unplugged
+static void motorTempInfo(char* text, int size) {
+  struct {
+    const char* name;
+    pros::MotorGroup* motors;
+  } groups[] = {{"L", &left_chassis}, {"R", &right_chassis}, {"lift", &liftMotors}, {"arm", &pivotMotors}};
+  int length = snprintf(text, size, "temp C");
+  for (auto& group : groups) {
+    if (length < size) length += snprintf(text + length, size - length, "  %s", group.name);
+    for (int m = 0; m < static_cast<int>(group.motors->size()); m++) {
+      if (length >= size) return;  // full
+      double temp = group.motors->get_temperature(m);  // PROS_ERR_F (infinity) while the motor's unplugged
+      if (!std::isfinite(temp))
+        length += snprintf(text + length, size - length, " --");
+      else
+        length += snprintf(text + length, size - length, " %2.0f", temp);
+    }
+  }
+}
+
 // One short buzz: the IMU calibrated. Three long ones: it didn't (unplugged, or on the wrong port) - the robot
 // can't hold a heading, so don't run an auton. The controller takes one message per 50 ms and drops anything sent
 // sooner (the selector prints the auton's name at about the same time), so this tries until one gets through
@@ -224,6 +246,7 @@ void runPreAutonomous() {
   addRoutine("Drive Calibration", calibrateDrive);  // For the simulator (see the docs: Simulator > Calibrating)
   setSelectorInfo(liftInfo);           // lift height, lift rpm and arm angle on the selector screen
   setSelectorInfo(driveWattsInfo, 2);  // under it, the watts of each drive motor
+  setSelectorInfo(motorTempInfo, 3);   // under that, the temperature of every drive, lift and arm motor
   startAutonSelector();
 
   telemetry.start();  // after everything it reads: the devices and subsystems above

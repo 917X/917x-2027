@@ -24,8 +24,8 @@ int buttonX(int index) { return 5 + (index % 3) * 158; }
 int buttonY(int index) { return button_top + (index / 3) * button_spacing; }
 
 // 917X addition, not part of RW-Template: write the extra lines on the selector screen (see setSelectorInfo)
-const int max_info_lines = 2;
-void (*selector_info[max_info_lines])(char* text, int size) = {nullptr, nullptr};
+const int max_info_lines = 3;
+void (*selector_info[max_info_lines])(char* text, int size) = {nullptr, nullptr, nullptr};
 
 /*
  * addAuton
@@ -49,16 +49,21 @@ void addAuton(const char* name, void (*routine)()) {
  * 917X addition, not part of RW-Template: adds a line of your own text to the selector screen,
  * under the position line. Call it in runPreAutonomous(), before startAutonSelector().
  * - write: Fills text (size characters; 58 fit on the screen) with the line. Called 5 times a second.
- * - line: 1 (the default) is the line right under the position line, 2 the one under that.
+ * - line: 1 (the default) is the line right under the position line, 2 the one under that, 3 the one under 2.
  */
 void setSelectorInfo(void (*write)(char* text, int size), int line) {
   if (line < 1 || line > max_info_lines) {
-    printf("setSelectorInfo: the selector has lines 1 and %d, so line %d wasn't added\n", max_info_lines, line);
+    printf("setSelectorInfo: the selector has lines 1 to %d, so line %d wasn't added\n", max_info_lines, line);
     return;
   }
   selector_info[line - 1] = write;
-  if (selector_info[1] != nullptr) {
-    // Room for both lines: the button rows start 34 px lower and are 8 px shorter
+  if (selector_info[2] != nullptr) {
+    // Room for all three lines: the button rows start 52 px lower and are 12 px shorter
+    button_top = 102;
+    button_height = 30;
+    button_spacing = 34;
+  } else if (selector_info[1] != nullptr) {
+    // Room for two lines: the button rows start 34 px lower and are 8 px shorter
     button_top = 84;
     button_height = 34;
     button_spacing = 39;
