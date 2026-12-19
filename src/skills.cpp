@@ -473,7 +473,7 @@ void old_skills() {
 
 void skillz(){
 
-  sawp();
+
 
 
   resetPositionLeft();

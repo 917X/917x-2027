@@ -46,12 +46,12 @@ void sawp() {
   waitForMotion();
   driveTo(4,700,false,4);
   turnToAngle(100,500,false,7);
-  lift.setPivot(809);
+  lift.setPivot(813);
   // swing(90,-1,1000,true,8);
   // driveTo(-7,750,true,7);
 
   //moving to score wallpin
-  moveToPoint(-15.4,-45.8,-1,1800,true,8);  //1800
+  moveToPoint(-15.4,-46,-1,1800,true,8);  //1800
   // lift.score();
   lift.setHeight(1100);
   lift.setPivot(805);
@@ -63,19 +63,19 @@ void sawp() {
   // boomerang(0,-66,1,180,0.55,2000,true,8);
   
   //going to toggle
-  driveTo(6,700,false,5);
   togglePiston.set(true);
+  driveTo(6,700,false,5);
   turnToAngle(180,500,true,8);
   lift.setHeight(500);
-  lift.setPivot(800 );
+  lift.setPivot(800);
   stall_exit_msec=100;
-  driveTo(20,600,true,8);
+  driveTo(20,500,true,8);
   stall_exit_msec=0;
   togglePiston.set(false);
   pros::delay(400);
   
   //toggling and going to first groundpin
-  driveTo(-6,800,true,7);
+  driveTo(-6,1000,true,7);
   lift.setHeight(0);
   turnToPoint(22,-23.8,-1,400);  //750 
   claw.autocloseThenHeight(2000, 1400,false);  // closes on the pin (or after 4 s), then the lift goes to 1400
