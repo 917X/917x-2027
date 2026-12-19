@@ -37,7 +37,7 @@ void sawp() {
   });
   pros::delay(80);
   clawPiston.set(true);
-  pros::delay(300);
+  pros::delay(400);
   clawPiston.set(false);
   lift.setHeight(1780); //1500
   waitForMotion();
@@ -46,7 +46,7 @@ void sawp() {
   lift.setPivot(809);
   // swing(90,-1,1000,true,8);
   // driveTo(-7,750,true,7);
-  moveToPoint(-15.4,-45.2,-1,1800,true,8);  //1800
+  moveToPoint(-15.4,-45.8,-1,1800,true,8);  //1800
   // lift.score();
   lift.setHeight(1100);
   lift.setPivot(805);
@@ -54,18 +54,21 @@ void sawp() {
   clawPiston.set(true);
   // pros::delay(400);
   lift.waitUntilCompletion(400);
+  pros::delay(100);
   // boomerang(0,-66,1,180,0.55,2000,true,8);
   driveTo(6,700,false,5);
+  togglePiston.set(true);
   turnToAngle(180,500,true,8);
-  lift.setHeight(100);
+  lift.setHeight(500);
   lift.setPivot(800 );
   stall_exit_msec=100;
-  togglePiston.set(true);
   driveTo(20,600,true,8);
   stall_exit_msec=0;
   togglePiston.set(false);
+  pros::delay(400);
   
-  driveTo(-6,700,true,6);
+  driveTo(-6,800,true,7);
+  lift.setHeight(0);
   turnToPoint(22,-23.8,-1,400);  //750 - the last few deg took ~400 ms to settle, the moveToPoint steers them out
   claw.autocloseThenHeight(2000, 1400,false);  // closes on the pin (or after 4 s), then the lift goes to 1400
   moveToPoint(12.2,-35,-1,2000,false,8) ;  //15,-35
@@ -85,9 +88,9 @@ void sawp() {
   claw.autocloseThenHeight(2000,2200,false);
   turnToPoint(44,-38.9,-1,750);  //45,-40
   moveToPoint(44,-38.9,-1,2000,true,7);  //45,-40 - run 29 grabbed at (42.0,-36.5) and stopped 3.9 in past it
-  turnToPoint(32.6,-42.6 ,-1,500);
+  turnToPoint(32.5,-42.7 ,-1,500);
   lift.setPivot(796);
-  moveToPoint(32.6,-42.6,-1,1000,true,6);
+  moveToPoint(32.5,-42.7,-1,1000,true,6);
   lift.setHeight(1700);
   pros::delay(300);
   clawPiston.set(true);
