@@ -471,10 +471,82 @@ void old_skills() {
   min_output = normalMinOutput;
 }
 
-void skillz(){
+void skillz() {
+  // Skills lift and drive settings - put back at the end, for driver
+  const int normalDropSpeed = lift.scoreDropSpeed;
+  const int normalReleaseMs = lift.scoreReleaseTime;
+  const double normalMinOutput = min_output;
+  lift.scoreDropSpeed = SCORE_DROP_SPEED;
+  lift.scoreReleaseTime = RELEASE_MS;
+  lift.pivotSpeed = 127;
+  min_output = SKILLS_MIN_OUTPUT;
 
+  // Start against the south wall facing 180 deg
+  setPose(0, -64, 180);
 
+  // Spin the toggle first: gently press forward into the wall while dropping the toggle, then back off
+  telemetry.step("toggle");
+  togglePiston.set(false);
+  driveChassis(6.0, 6.0);  // 50% power (6 V of 12 V max) forward into the wall while the toggle drops
+  pros::delay(300);
+  driveTo(-6, 700, true, 7);  // -> (0, -57, 180)
+  togglePiston.set(true);
 
+  // Lift up a little first so the arm/claw clears, bring the arm out, then lower back to preload height (520)
+  telemetry.step("preload to goal 1");
+  lift.setHeight(650);
+  lift.waitUntilCompletion(500);
+  clawPivotPiston.set(true);
+  lift.setPivot(65);
+  pros::delay(200);
+  lift.setHeight(520);  // raised higher to clear peg cleanly before dropping (was 400)
+  moveToPoint(0, -48, -1, 1000, true, 8);  // drive backwards to (0, -48)
+  turnToAngle(90, 750, true, 8);           // face +x straight toward Goal 1 peg
+
+  // Approach to 6.5 in off the peg pose (19.0, -48), then seat gently at 4 V like sawp()
+  moveToPoint(12.5, -48, 1, 1200, false, 8);
+  driveTo(6.5, 600, true, 4);  // -> (19.0, -48, 90)
+
+  // Drop & release preload (same sequence as sawp.cpp)
+  lift.setHeight(50);
+  pros::delay(400);
+  clawPiston.set(true);
+  pros::delay(200);
+  lift.setHeight(520);
+  lift.waitUntilCompletion(500);
+
+  // Rest of skills using the old skills points & matchload cycles
+  resetPositionFront();
+
+  telemetry.step("ground pin 1 -> goal 1 LEVEL_2");
+  matchload();
+  backOffToward(PIN1.x, PIN1.y);
+  claw.autocloseAt(PIN1.x, PIN1.y, PIN_TIMEOUT_MS, 1.5);
+  moveToPointSlowdown(PIN1.x, PIN1.y, 1, 2000, SLOW_IN, DRIVE_V, PIN_V);
+  while (claw.waiting()) pros::delay(10);
+  pros::delay(GRIP_MS);
+  lift.setLevel(Lift::LEVEL_2, false);
+  turnToPoint(PIN1_SCORE_AIM.x, PIN1_SCORE_AIM.y, 1, 1200);
+  driveIntoGoal(PIN1_SCORE_IN, PIN1_SLOW_IN, LEVEL2_V);
+  lift.score();
+  liftWait("score LEVEL_2", 1000);
+
+  telemetry.step("ground pin 2 -> goal 1 LEVEL_3");
+  driveTo(-8, 1000, false, DRIVE_V);
+  matchload();
+  claw.open();
+  turnToPoint(PIN2_TURN.x, PIN2_TURN.y, 1, 1000);
+  claw.autocloseAt(PIN2.x, PIN2.y, PIN_TIMEOUT_MS, 1.5);
+  moveToPointSlowdown(PIN2.x, PIN2.y, 1, 5500, SLOW_IN, DRIVE_V, PIN_V);
+  while (claw.waiting()) pros::delay(10);
+  pros::delay(GRIP_MS);
+  lift.setLevel(Lift::LEVEL_3, false);
+  turnToPoint(PIN2_SCORE_AIM.x, PIN2_SCORE_AIM.y, 1, 1200);
+  driveIntoGoal(PIN2_SCORE_IN, PIN2_SLOW_IN, LEVEL3_V);
+  liftWait("lift to LEVEL_3", 1000, true);
+  lift.score();
+  liftWait("score LEVEL_3", 1200);
+  pros::delay(GOAL1_PIN3_AFTER_SCORE_MS);
 
   resetPositionLeft();
   resetPositionBack();
@@ -485,5 +557,9 @@ void skillz(){
   matchloadCycle(GOAL2_FRONT, Lift::LEVEL_2);
   matchloadCycle(GOAL2_BACK, Lift::LEVEL_3);
   matchloadCycle(GOAL2_BACK, Lift::LEVEL_4);
-  
+  park();
+
+  lift.scoreDropSpeed = normalDropSpeed;
+  lift.scoreReleaseTime = normalReleaseMs;
+  min_output = normalMinOutput;
 }
