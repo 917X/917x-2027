@@ -63,16 +63,16 @@ void sawp() {
   // boomerang(0,-66,1,180,0.55,2000,true,8);
   
   //going to toggle
-  driveTo(6,700,false,5);
+  driveTo(6,500,false,5);
   togglePiston.set(true);
   turnToAngle(180,500,true,8);
   lift.setHeight(500);
   lift.setPivot(800 );
   stall_exit_msec=100;
-  driveTo(20,600,true,8);
+  driveTo(20,400,true,8);
   stall_exit_msec=0;
   togglePiston.set(false);
-  pros::delay(400);
+  pros::delay(300);
   
   //toggling and going to first groundpin
   driveTo(-6,1000,true,7);
@@ -80,14 +80,14 @@ void sawp() {
   turnToPoint(22,-23.8,-1,400);  //750 
   claw.autocloseThenHeight(2000, 1400,false);  // closes on the pin (or after 4 s), then the lift goes to 1400
   //first coordinate in chain
-  moveToPoint(12.2,-35,-1,2000,false,8) ;  //15,-35
+  moveToPoint(12.1,-35,-1,2000,false,8) ;  //15,-35
   //final coordinate
   moveToPoint(22,-23.8,-1,2000,true,6);
 
   //score groundpin
-  turnToPoint(24.4,-36,-1,500);
+  turnToPoint(24.7,-36,-1,500);
   lift.setPivot(805);
-  moveToPoint(24.4,-36,-1,1000,true,6);
+  moveToPoint(24.7,-36,-1,1000,true,6);
   lift.setHeight(1000);
   lift.setPivot(804);
   // pros::delay(500);
@@ -104,9 +104,9 @@ void sawp() {
   moveToPoint(44,-38.9,-1,2000,true,7);  //45,-40 - run 29 grabbed at (42.0,-36.5) and stopped 3.9 in past it
 
   //scoring second groundpin
-  turnToPoint(32.5,-42.7 ,-1,500);
+  turnToPoint(32.5,-42.2 ,-1,500);
   lift.setPivot(796);
-  moveToPoint(32.5,-42.7,-1,1000,true,6);
+  moveToPoint(31.5,-42.2,-1,1000,true,6);
   lift.setHeight(1700);
   pros::delay(300);
   clawPiston.set(true);

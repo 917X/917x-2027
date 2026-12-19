@@ -25,8 +25,8 @@ void runAutonomous() {
   // Add routines to the list in runPreAutonomous() below.
   telemetry.autonStart(selectedAutonName());
   // runSelectedAuton();
-  // sawp();
-  skillz();
+  sawp();
+  // skillz();
   // sawp_alliance_onepin();
   telemetry.autonEnd();
 }

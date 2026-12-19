@@ -1,4 +1,5 @@
 #include "subsystem/claw.hpp"
+#include "subsystem/lift.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,7 +32,7 @@ void Claw::update() {
       else
         lift.set(liftAfter);
     }
-    if (raiseArm && lift.state() == Lift::MATCHLOADING) lift.set(Lift::LEVEL_2);  // lift straight to L2 after grabbing matchload
+    if (raiseArm && lift.state() == Lift::MATCHLOADING) lift.setHeight(230);  // lift straight to L2 after grabbing matchload
     return;
   }
 

@@ -201,8 +201,8 @@ class Lift {
 
   // Non-scoring heights in rotation sensor degrees
   double ZERO_HEIGHT = 0;
-  double MATCHLOADING_HEIGHT = 180;
-  double MATCHLOADING_UP = 700.8;            // unused when UP uses clawPivotPiston; kept for compatibility
+  double MATCHLOADING_HEIGHT = 200;
+  double MATCHLOADING_UP = 230.8;            // unused when UP uses clawPivotPiston; kept for compatibility
   double MATCHLOADING_PIVOT_HEIGHT = 220;    // set(MATCHLOADING) doesn't swing the arm until the lift is below this
   double LOADING_HEIGHT = 0;
   double FLOORPIN_HEIGHT = 628.9;
