@@ -226,8 +226,7 @@ void Lift::update() {
   // A motor unplugged when the brake mode is set never gets it - keep setting it, so a motor plugged in after
   // startup holds too (and keeps degree encoder units)
   if (frame % 50 == 0) {
-    liftMotors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
-    pivotMotors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
+    setBrakes(liftState == COAST);
     pivotMotors.set_encoder_units_all(pros::E_MOTOR_ENCODER_DEGREES);
   }
 
@@ -285,6 +284,7 @@ void Lift::update() {
     case RAW_DOWN:
     case RAW_HOLD:
     case HOMING:
+    case COAST:
       break;
   }
   scoringAngleHold = false;
@@ -335,6 +335,7 @@ void Lift::update() {
     matchloadPushLeft = matchloadPushTime;
   }
   if (!armSensor.known()) pivotPower = 0;
+  if (state == COAST) power = pivotPower = 0;  // the COAST brake lets both fall
 
   liftMotors.move(power);
   pivotMotors.move(pivotPower);
@@ -400,7 +401,14 @@ void Lift::advanceHoming() {
 // Lift - commands
 // ---------------------------------------------------------------------------
 
+void Lift::setBrakes(bool coasting) {
+  pros::motor_brake_mode_e_t mode = coasting ? pros::E_MOTOR_BRAKE_COAST : pros::E_MOTOR_BRAKE_HOLD;
+  liftMotors.set_brake_mode_all(mode);
+  pivotMotors.set_brake_mode_all(mode);
+}
+
 void Lift::transition(LiftState next) {
+  if ((liftState == COAST) != (next == COAST)) setBrakes(next == COAST);
   if (isPosition(next)) {
     lastLevel = next;
     if (next == ZERO || next == MATCHLOADING) {
@@ -443,6 +451,7 @@ void Lift::setHeight(double height) {
 
 void Lift::setPivot(double angle) {
   std::lock_guard<pros::Mutex> lock(mtx);
+  if (liftState == COAST) transition(RAW_HOLD);  // the lift holds where it fell, the arm goes to angle
   pivotManualTarget = angle;
   pivotManual = true;
 }
@@ -504,6 +513,11 @@ void Lift::toggleTopBottom() {
   std::lock_guard<pros::Mutex> lock(mtx);
   if (liftState == HOMING || liftState == SCORE) return;
   transition(isTop() ? LEVEL_1 : LEVEL_3);
+}
+
+void Lift::coast() {
+  std::lock_guard<pros::Mutex> lock(mtx);
+  transition(COAST);
 }
 
 void Lift::home() {
@@ -639,6 +653,7 @@ const char* Lift::stateName(LiftState state) {
     case HOMING: return "HOMING";
     case SCORE: return "SCORE";
     case CUSTOM_HEIGHT: return "CUSTOM_HEIGHT";
+    case COAST: return "COAST";
   }
   return "?";
 }

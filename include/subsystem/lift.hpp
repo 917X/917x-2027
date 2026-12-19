@@ -99,7 +99,8 @@ class Lift {
                    RAW_HOLD,       // stopped where raw let go - the HOLD brake keeps it there
                    HOMING,         // home() - drives down until it stalls, then zeroes
                    SCORE,          // score() / driverScore()
-                   CUSTOM_HEIGHT };  // setHeight()
+                   CUSTOM_HEIGHT,  // setHeight()
+                   COAST };        // coast() - lift and arm unpowered on the COAST brake
   enum ScorePhase { DROPPING,
                     RELEASING,
                     RAISING };
@@ -128,6 +129,9 @@ class Lift {
   void toggleFrontBack();  // R1: flip Front <-> Back (pre-selects when not at a level, switches side when at one)
   void toggleTopBottom();  // R2: flip Down <-> Up (updates port 'H' immediately; clamps level if at one)
   void home();
+  // Lets the lift and arm go: no power and the COAST brake on both, so they fall under their own weight.  The next
+  // command (setPivot too) puts the HOLD brake back
+  void coast();
   void score();        // drop mode's scoreDrop, open the claw if it's closed, then up scoreRise from where it let go.
                        // From the back, it keeps going down at scoreDropSpeed while the claw lets go.  At zero it
                        // only opens the claw
@@ -243,6 +247,7 @@ class Lift {
  private:
   void update();                    // one 10 ms frame of the lift task
   void transition(LiftState next);  // set() without the lock - for code that already holds it
+  void setBrakes(bool coasting);    // COAST or HOLD on the lift and arm motors
   void startScore(bool toZero);
   void advanceScore(double position);
   void advanceHoming();
