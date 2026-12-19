@@ -8,6 +8,8 @@
 #include "rw-config.h"
 
 void sawp() {
+
+  //scoring preload
   setPose(24.5,-57.5,0);
   clawPivotPiston.set(true);
   lift.setHeight(400); //400
@@ -23,7 +25,7 @@ void sawp() {
   // pros::delay(500);
   lift.waitUntilCompletion(500);
 
-  // return;
+  //getting ready to pick wallpin
   lift.setHeight(0);
   lift.setPivot(805);
   clawPivotPiston.set(false);
@@ -32,6 +34,7 @@ void sawp() {
   lift.waitUntilCompletion(2000, true);
   pros::delay(300);
 
+  //goofy ahh wallpin pickup
   runAsync([](){
     driveTo(-5.5,750,true,7);
   });
@@ -46,6 +49,8 @@ void sawp() {
   lift.setPivot(809);
   // swing(90,-1,1000,true,8);
   // driveTo(-7,750,true,7);
+
+  //moving to score wallpin
   moveToPoint(-15.4,-45.8,-1,1800,true,8);  //1800
   // lift.score();
   lift.setHeight(1100);
@@ -56,6 +61,8 @@ void sawp() {
   lift.waitUntilCompletion(400);
   pros::delay(100);
   // boomerang(0,-66,1,180,0.55,2000,true,8);
+  
+  //going to toggle
   driveTo(6,700,false,5);
   togglePiston.set(true);
   turnToAngle(180,500,true,8);
@@ -67,12 +74,17 @@ void sawp() {
   togglePiston.set(false);
   pros::delay(400);
   
+  //toggling and going to first groundpin
   driveTo(-6,800,true,7);
   lift.setHeight(0);
-  turnToPoint(22,-23.8,-1,400);  //750 - the last few deg took ~400 ms to settle, the moveToPoint steers them out
+  turnToPoint(22,-23.8,-1,400);  //750 
   claw.autocloseThenHeight(2000, 1400,false);  // closes on the pin (or after 4 s), then the lift goes to 1400
+  //first coordinate in chain
   moveToPoint(12.2,-35,-1,2000,false,8) ;  //15,-35
+  //final coordinate
   moveToPoint(22,-23.8,-1,2000,true,6);
+
+  //score groundpin
   turnToPoint(24.4,-36,-1,500);
   lift.setPivot(805);
   moveToPoint(24.4,-36,-1,1000,true,6);
@@ -82,12 +94,16 @@ void sawp() {
   lift.waitUntilCompletion(500);
   clawPiston.set(true);
   pros::delay(100);
+
+  //moving to second groundpin
   driveTo(11,800,false,5);  //14
   lift.setHeight(0);
   lift.setPivot(811);
   claw.autocloseThenHeight(2000,2200,false);
   turnToPoint(44,-38.9,-1,750);  //45,-40
   moveToPoint(44,-38.9,-1,2000,true,7);  //45,-40 - run 29 grabbed at (42.0,-36.5) and stopped 3.9 in past it
+
+  //scoring second groundpin
   turnToPoint(32.5,-42.7 ,-1,500);
   lift.setPivot(796);
   moveToPoint(32.5,-42.7,-1,1000,true,6);
