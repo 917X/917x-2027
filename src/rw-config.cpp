@@ -29,6 +29,9 @@ pros::MotorGroup pivotMotors({11, -15});  // two 5.5W arm motors; port -15 is fl
 pros::Motor toggleMotor(3);        // PLACEHOLDER
 Piston clawPiston('G');       // true = open
 Piston clawPivotPiston('H', false);  // pivots the claw angle.  Reversed: the piston's plumbed the other way round
+// Reversed, so on is the solenoid unpowered - where the piston sits when the Brain's on with no program running.
+// Starting the program moves it to off. On while R2 is held (runDriver)
+Piston togglePiston('E', true);
 pros::Distance clawDistance(12);
 
 // Subsystems - after the devices they use

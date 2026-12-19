@@ -52,8 +52,10 @@ void sawp_alliance_onepin() {
   lift.setHeight(100);
   lift.setPivot(790);
   stall_exit_msec=100;
-  driveTo(20,700,true,8);
+  togglePiston.set(true);
+  driveTo(20,600,true,8);
   stall_exit_msec=0;
+  togglePiston.set(false);
   
   driveTo(-6,700,true,6);
   turnToPoint(22,-23.8,-1,750);

@@ -444,7 +444,7 @@ void park() {
 
 }  // namespace
 
-void skills() {
+void old_skills() {
   // Skills lift and drive settings - put back at the end, for driver
   const int normalDropSpeed = lift.scoreDropSpeed;
   const int normalReleaseMs = lift.scoreReleaseTime;
@@ -469,4 +469,21 @@ void skills() {
   lift.scoreDropSpeed = normalDropSpeed;
   lift.scoreReleaseTime = normalReleaseMs;
   min_output = normalMinOutput;
+}
+
+void skillz(){
+
+  sawp();
+
+
+  resetPositionLeft();
+  resetPositionBack();
+  matchloadCycle(GOAL1_BACK, Lift::LEVEL_4);
+  matchloadCycle(GOAL1_BACK, Lift::LEVEL_5);
+  matchloadCycle(GOAL1_BACK, Lift::LEVEL_6);
+  matchloadCycle(GOAL2_FRONT, Lift::LEVEL_1);
+  matchloadCycle(GOAL2_FRONT, Lift::LEVEL_2);
+  matchloadCycle(GOAL2_BACK, Lift::LEVEL_3);
+  matchloadCycle(GOAL2_BACK, Lift::LEVEL_4);
+  
 }

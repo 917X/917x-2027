@@ -25,7 +25,8 @@ void runAutonomous() {
   // Add routines to the list in runPreAutonomous() below.
   telemetry.autonStart(selectedAutonName());
   // runSelectedAuton();
-  sawp();
+  // sawp();
+  skillz();
   // sawp_alliance_onepin();
   telemetry.autonEnd();
 }
@@ -48,6 +49,7 @@ double stick(pros::controller_analog_e_t axis) {
 //   Y         open / close the claw
 // Other buttons
 //   LEFT      toggle motor (hold)
+//   R2        togglePiston (port E) - on while held, off when let go
 void runDriver() {
   stopChassis(pros::MotorBrake::coast);
   heading_correction = false;
@@ -78,6 +80,9 @@ void runDriver() {
 
     // Toggle motor - runs while LEFT is held
     toggleMotor.move(held(pros::E_CONTROLLER_DIGITAL_LEFT) ? 60 : 0);
+
+    // Toggle piston (port 'E') - on while R2 is held, off when it's let go
+    togglePiston.set(held(pros::E_CONTROLLER_DIGITAL_R2));
 
     // Raw lift - raw() needs calling every frame while held, and 0 lets go
     lift.raw(held(pros::E_CONTROLLER_DIGITAL_X) ? 1 : held(pros::E_CONTROLLER_DIGITAL_A) ? -1 : 0);
@@ -237,7 +242,7 @@ void runPreAutonomous() {
   // startMcl();
 
   // Autonomous routines for the selector, in the order they appear on the Brain screen
-  addRoutine("Skills", skills);
+  addRoutine("Skills", skillz);
   addRoutine("SAWP", sawp);
   addRoutine("Tuning Test", exampleAuton);
   addRoutine("Odom Test", exampleAuton2);

@@ -13,6 +13,7 @@ extern pros::MotorGroup pivotMotors;
 extern pros::Motor toggleMotor;
 extern Piston clawPiston;       // use claw (below) - the lift's score opens it directly
 extern Piston clawPivotPiston;  // ADI port 'H' - pivots the claw angle
+extern Piston togglePiston;     // ADI port 'E' - on while R2 is held
 extern pros::Distance clawDistance;
 
 // Subsystems
@@ -22,7 +23,8 @@ extern DistReset distReset;  // distance resets that log - not called anywhere y
 
 // Your autonomous routines (src/rw-autons.cpp, src/skills.cpp, src/sawp.cpp). Add each one to the selector in
 // src/rw-user.cpp
-void skills();
+void skillz();
+void old_skills();
 void sawp();
 void sawp_alliance_onepin();  // src/sawp_alliance_onepin.cpp - not in the selector
 void exampleAuton();
