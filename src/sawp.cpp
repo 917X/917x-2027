@@ -17,7 +17,7 @@ void sawp() {
   lift.setPivot(-10);
   driveTo(6.5, 500, true, 4);
   lift.setHeight(50);
-  pros::delay(400);
+  pros::delay(300);
   clawPiston.set(true);
   pros::delay(200);
   lift.setHeight(520);
@@ -50,7 +50,8 @@ void sawp() {
   // driveTo(-7,750,true,7);
 
   // moving to score wallpin
-  moveToPoint(-15.4, -45.8, -1, 1800, true, 8);  // 1800
+  togglePiston.set(true);
+  moveToPoint(-15.4, -45.8, -1, 1800, true, 9);  // 1800
   // lift.score();
   lift.setHeight(1100);
   lift.setPivot(805);
@@ -62,19 +63,18 @@ void sawp() {
   // boomerang(0,-66,1,180,0.55,2000,true,8);
 
   // going to toggle
-  driveTo(6, 500, false, 5);
-  togglePiston.set(true);
+  driveTo(6, 500, false, 7);
   turnToAngle(180, 500, true, 8);
   lift.setHeight(500);
   lift.setPivot(800);
   stall_exit_msec = 100;
-  driveTo(20, 300, true, 8);
+  driveTo(20, 300, true, 9);
   stall_exit_msec = 0;
   togglePiston.set(false);
   pros::delay(300);
 
   // toggling and going to first groundpin
-  driveTo(-6, 1000, true, 7);
+  driveTo(-6, 700, true, 6);
   lift.setHeight(0);
   turnToPoint(22, -23.8, -1, 400);              // 750
   claw.autocloseThenHeight(2000, 1400, false);  // closes on the pin (or after 4 s), then the lift goes to 1400
@@ -86,7 +86,7 @@ void sawp() {
   // score groundpin
   turnToPoint(24.7, -36, -1, 500);
   lift.setPivot(805);
-  moveToPoint(24.7, -36, -1, 1000, true, 6);
+  moveToPoint(25, -36, -1, 1000, true, 9);
   lift.setHeight(1000);
   lift.setPivot(804);
   // pros::delay(500);
@@ -95,20 +95,21 @@ void sawp() {
   pros::delay(100);
 
   // moving to second groundpin
-  driveTo(11, 800, false, 5);  // 14
+  driveTo(11, 800, false, 7);  // 14
   lift.setHeight(0);
   lift.setPivot(811);
-  claw.autocloseThenHeight(2000, 2200, false);
-  turnToPoint(44, -38.9, -1, 750);            // 45,-40
-  moveToPoint(44, -38.9, -1, 2000, true, 7);  // 45,-40 - run 29 grabbed at (42.0,-36.5) and stopped 3.9 in past it
+  claw.autocloseThenHeight(2000, 2000, false);
+  turnToPoint(44, -38.9, -1, 750);  // 45,-40
+  lift.setHeight(2000);
+  moveToPoint(44, -38.9, -1, 2000, true, 6);  // 45,-40 - run 29 grabbed at (42.0,-36.5) and stopped 3.9 in past it
 
   // scoring second groundpin
-  turnToPoint(32.5, -42.2, -1, 500);
-  lift.setPivot(796);
-  moveToPoint(31.5, -42.2, -1, 1000, true, 6);
+  turnToPoint(30.5, -42.2, -1, 500);
+  lift.setPivot(770);
+  moveToPoint(29.5, -42.2, -1, 1000, true, 6);
   lift.coast();  // lift and arm go limp and fall onto the goal
   pros::delay(300);
-  clawPiston.set(true);
+  // clawPiston.set(true);
 
   // moveToPoint(24,-23,1,2000,true,8);
 }

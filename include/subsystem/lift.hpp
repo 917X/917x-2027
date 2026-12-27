@@ -94,7 +94,7 @@ class Lift {
                    LEVEL_4,
                    LEVEL_5,
                    LEVEL_6,
-                   RAW_UP,         // raw() - only while it keeps getting called
+                   RAW_UP,  // raw() - only while it keeps getting called
                    RAW_DOWN,
                    RAW_HOLD,       // stopped where raw let go - the HOLD brake keeps it there
                    HOMING,         // home() - drives down until it stalls, then zeroes
@@ -119,8 +119,8 @@ class Lift {
 
   void set(LiftState state);
   void setLevel(LiftState level, bool back, bool top = false);  // sets side + top/bottom mode and moves to clamped level
-  void setHeight(double height);  // goes to and holds height, kept between MIN_POSITION and MAX_POSITION
-  void setPivot(double angle);    // swings the arm to angle and keeps it there until the next command
+  void setHeight(double height);                                // goes to and holds height, kept between MIN_POSITION and MAX_POSITION
+  void setPivot(double angle);                                  // swings the arm to angle and keeps it there until the next command
   // Raw lift: call every frame with +1 (up), -1 (down) or 0 (let go - holds there).  If the calls stop for
   // rawTimeoutMs (driver disabled mid-press), it lets go by itself
   void raw(int direction);
@@ -150,22 +150,22 @@ class Lift {
   bool isTop() const { return lastLevel >= LEVEL_3 && lastLevel <= LEVEL_6; }
   double height() const { return liftSensor.get(); }   // lift height in rotation sensor degrees
   double armAngle() const { return armSensor.get(); }  // arm angle in degrees (from pivotMotors encoders)
-  double targetHeight();  // the height the lift is aiming for - where it is now in the raw states, SCORE and HOMING
-  double armTarget();     // the angle the arm is aiming for, kept between PIVOT_MIN_ANGLE and PIVOT_MAX_ANGLE
+  double targetHeight();                               // the height the lift is aiming for - where it is now in the raw states, SCORE and HOMING
+  double armTarget();                                  // the angle the arm is aiming for, kept between PIVOT_MIN_ANGLE and PIVOT_MAX_ANGLE
   static const char* stateName(LiftState state);
 
   // Lift
-  int speed = 127;       // max power moving up
-  int lowerSpeed = 80;   // max power moving down
-  int rawSpeed = 127;    // RAW_UP / RAW_DOWN power
-  double kP = 1.0;       // power per degree of error  (PLACEHOLDER)
+  int speed = 127;      // max power moving up
+  int lowerSpeed = 80;  // max power moving down
+  int rawSpeed = 127;   // RAW_UP / RAW_DOWN power
+  double kP = 1.0;      // power per degree of error  (PLACEHOLDER)
   int rawTimeoutMs = 100;
 
   // Arm
-  int pivotSpeed = 127;           // max power moving to an angle
-  double pivotKP = 1.0;           // power per degree of error
-  double pivotLoadedKP = 0.6;     // back scoring (back LEVEL_2-5) - the arm carries the pin over  (PLACEHOLDER)
-  double armDegPerMotorDeg = 1.0; // arm degrees per motor encoder degree (1:1 direct drive)
+  int pivotSpeed = 127;            // max power moving to an angle
+  double pivotKP = 1.0;            // power per degree of error
+  double pivotLoadedKP = 0.6;      // back scoring (back LEVEL_2-5) - the arm carries the pin over  (PLACEHOLDER)
+  double armDegPerMotorDeg = 1.0;  // arm degrees per motor encoder degree (1:1 direct drive)
 
   // MATCHLOADING swings the arm to FRONT_ANGLE on raw power (P is too weak near the end), keeps pushing into the
   // hardstop for matchloadPushTime ms once it lands, then P holds FRONT_ANGLE.  Knocked off, it pushes again
@@ -175,7 +175,7 @@ class Lift {
   double driverPushTightTolerance = 1;  // matchloadDriver(): landed tolerance for driverPushTightTime ms...
   double driverPushLooseTolerance = 7;  // ...then this, until the next press
   int driverPushTightTime = 5000;
-  int matchloadPushTime = 300;          // (PLACEHOLDER)
+  int matchloadPushTime = 300;  // (PLACEHOLDER)
 
   // waitUntilCompletion
   double waitTolerance = 25;      // degrees of lift  (PLACEHOLDER)
@@ -205,9 +205,9 @@ class Lift {
 
   // Non-scoring heights in rotation sensor degrees
   double ZERO_HEIGHT = 0;
-  double MATCHLOADING_HEIGHT = 200;
-  double MATCHLOADING_UP = 230.8;            // unused when UP uses clawPivotPiston; kept for compatibility
-  double MATCHLOADING_PIVOT_HEIGHT = 220;    // set(MATCHLOADING) doesn't swing the arm until the lift is below this
+  double MATCHLOADING_HEIGHT = 230;
+  double MATCHLOADING_UP = 230.8;          // unused when UP uses clawPivotPiston; kept for compatibility
+  double MATCHLOADING_PIVOT_HEIGHT = 220;  // set(MATCHLOADING) doesn't swing the arm until the lift is below this
   double LOADING_HEIGHT = 0;
   double FLOORPIN_HEIGHT = 628.9;
 
@@ -216,20 +216,20 @@ class Lift {
   //   Front: L1 = front bottom, L2 = front bottom (+700 lift), L3..L6 = front top 1..4
   //   Back:  L1 = back bottom,  L2 = back bottom (+100 lift, +150 arm), L3..L6 = back top 1..4
   LevelPose frontLevels[6] = {
-      {0.0, 50.0, true},        // LEVEL_1: front bottom (arm out 50)
-      {925.0, 50.0, true},      // LEVEL_2: front bottom (+75 -> 925, arm out 50)
-      {250.0, 320.0, false},    // LEVEL_3: front top 1 (+20 arm)
-      {1215.8, 320.0, false},   // LEVEL_4: front top 2 (-200 lift)
-      {1943.8, 320.0, false},   // LEVEL_5: front top 3 (-200 lift)
-      {2944.8, 320.0, false},   // LEVEL_6: front top 4 (-200 lift)
+      {0.0, 50.0, true},       // LEVEL_1: front bottom (arm out 50)
+      {925.0, 50.0, true},     // LEVEL_2: front bottom (+75 -> 925, arm out 50)
+      {250.0, 320.0, false},   // LEVEL_3: front top 1 (+20 arm)
+      {1215.8, 320.0, false},  // LEVEL_4: front top 2 (-200 lift)
+      {1943.8, 320.0, false},  // LEVEL_5: front top 3 (-200 lift)
+      {2944.8, 320.0, false},  // LEVEL_6: front top 4 (-200 lift)
   };
   LevelPose backLevels[6] = {
-      {200.0, 637.0, false},    // LEVEL_1 (unused - back starts at LEVEL_2)
-      {200.0, 637.0, false},    // LEVEL_2: back lowest (arm up 75 -> 637)
-      {250.0, 512.0, true},     // LEVEL_3: back top 1 (arm up 50 -> 512)
-      {1240.8, 512.0, true},    // LEVEL_4: back top 2 (-200 lift)
-      {2343.8, 512.0, true},    // LEVEL_5: back top 3 (-200 lift)
-      {3344.8, 512.0, true},    // LEVEL_6: back top 4 (-200 lift)
+      {200.0, 637.0, false},  // LEVEL_1 (unused - back starts at LEVEL_2)
+      {200.0, 637.0, false},  // LEVEL_2: back lowest (arm up 75 -> 637)
+      {250.0, 512.0, true},   // LEVEL_3: back top 1 (arm up 50 -> 512)
+      {1240.8, 512.0, true},  // LEVEL_4: back top 2 (-200 lift)
+      {2343.8, 512.0, true},  // LEVEL_5: back top 3 (-200 lift)
+      {3344.8, 512.0, true},  // LEVEL_6: back top 4 (-200 lift)
   };
 
   // The lift never drives past these.  HOMING ignores them - it has to go below the old zero
@@ -237,12 +237,12 @@ class Lift {
   double MAX_POSITION = 18000;  // CHECK - far over the highest level, so raw up isn't really limited
 
   // Non-scoring arm angles in degrees, 0 is where the arm is when the program starts
-  double FRONT_ANGLE = 0;              // MATCHLOADING - 50 less than front LEVEL_1 (50)
+  double FRONT_ANGLE = 0;  // MATCHLOADING - 50 less than front LEVEL_1 (50)
   double FLOORPIN_ANGLE = 280;
-  double AUTOSCORE_LIFT = 270;         // the claw autoclose raises the arm here after it grabs a matchload
-  double LOADING_ANGLE = 0;            // front bottom arm angle
+  double AUTOSCORE_LIFT = 270;    // the claw autoclose raises the arm here after it grabs a matchload
+  double LOADING_ANGLE = 0;       // front bottom arm angle
   double PIVOT_MIN_ANGLE = -100;  // below FRONT_ANGLE (-50) so the soft limit doesn't clamp matchloading
-  double PIVOT_MAX_ANGLE = 800;  // above back LEVEL_2 (712) so the soft limit doesn't clamp it
+  double PIVOT_MAX_ANGLE = 800;   // above back LEVEL_2 (712) so the soft limit doesn't clamp it
 
  private:
   void update();                    // one 10 ms frame of the lift task
@@ -260,8 +260,8 @@ class Lift {
 
   pros::MotorGroup& liftMotors;   // 1 or 2 motors - the second one is only plugged in sometimes
   pros::MotorGroup& pivotMotors;  // two 5.5W arm motors
-  Piston& claw;       // ADI port 'G' (true is open)
-  Piston& clawPivot;  // ADI port 'H' (claw-angle piston)
+  Piston& claw;                   // ADI port 'G' (true is open)
+  Piston& clawPivot;              // ADI port 'H' (claw-angle piston)
   // Read the lift and arm through these - they ride through a sensor or motor dropping out
   RotationWithBackup liftSensor;
   MotorGroupAngle armSensor;
@@ -272,17 +272,17 @@ class Lift {
   std::atomic<bool> back{false};  // false = front, true = back
   std::atomic<bool> top{false};   // false = down (LEVEL_1..4), true = up (LEVEL_3..6)
   uint32_t frame = 0;
-  uint32_t rawMs = 0;          // when raw() last asked to move
-  double customHeight = 0;     // CUSTOM_HEIGHT aims here
-  double pivotTarget = 0;      // the state's arm angle - starts at 0 so the arm stays put until a state gives it one
-  bool pivotManual = false;    // setPivot() - pivotManualTarget wins over the state's angle until the next command
+  uint32_t rawMs = 0;        // when raw() last asked to move
+  double customHeight = 0;   // CUSTOM_HEIGHT aims here
+  double pivotTarget = 0;    // the state's arm angle - starts at 0 so the arm stays put until a state gives it one
+  bool pivotManual = false;  // setPivot() - pivotManualTarget wins over the state's angle until the next command
   double pivotManualTarget = 0;
   bool scoringAngleHold = false;  // from MATCHLOADING to a front level: the arm waits at FRONT_SCORING_ANGLE
 
-  bool driverSwing = false;     // this MATCHLOADING came from matchloadDriver()
-  double matchloadAbove = 0;    // MATCHLOADING aims this far over MATCHLOADING_HEIGHT
-  int driverPushTightLeft = 0;  // ms of driverPushTightTolerance left
-  int matchloadPushLeft = 0;    // ms of pushing left since the arm landed
+  bool driverSwing = false;       // this MATCHLOADING came from matchloadDriver()
+  double matchloadAbove = 0;      // MATCHLOADING aims this far over MATCHLOADING_HEIGHT
+  int driverPushTightLeft = 0;    // ms of driverPushTightTolerance left
+  int matchloadPushLeft = 0;      // ms of pushing left since the arm landed
   bool matchloadHolding = false;  // done pushing - P is holding FRONT_ANGLE
 
   ScorePhase scorePhase = DROPPING;

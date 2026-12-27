@@ -1,11 +1,11 @@
 #include "subsystem/claw.hpp"
-#include "subsystem/lift.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <mutex>
 
 #include "rw/motor-control.h"
+#include "subsystem/lift.hpp"
 #include "subsystem/telemetry.hpp"
 
 Claw::Claw(Piston& piston, pros::Distance& sensor, Lift& lift) : piston(piston), sensor(sensor), lift(lift) {}
@@ -32,7 +32,7 @@ void Claw::update() {
       else
         lift.set(liftAfter);
     }
-    if (raiseArm && lift.state() == Lift::MATCHLOADING) lift.setHeight(230);  // lift straight to L2 after grabbing matchload
+    if (raiseArm && lift.state() == Lift::MATCHLOADING) lift.setHeight(240);  // lift straight to L2 after grabbing matchload
     return;
   }
 

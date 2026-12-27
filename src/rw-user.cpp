@@ -85,7 +85,8 @@ void runDriver() {
     togglePiston.set(held(pros::E_CONTROLLER_DIGITAL_R2));
 
     // Raw lift - raw() needs calling every frame while held, and 0 lets go
-    lift.raw(held(pros::E_CONTROLLER_DIGITAL_X) ? 1 : held(pros::E_CONTROLLER_DIGITAL_A) ? -1 : 0);
+    lift.raw(held(pros::E_CONTROLLER_DIGITAL_X) ? 1 : held(pros::E_CONTROLLER_DIGITAL_A) ? -1
+                                                                                         : 0);
 
     pros::delay(10);
   }
@@ -196,7 +197,7 @@ static void motorTempInfo(char* text, int size) {
   for (auto& group : groups) {
     if (length < size) length += snprintf(text + length, size - length, "  %s", group.name);
     for (int m = 0; m < static_cast<int>(group.motors->size()); m++) {
-      if (length >= size) return;  // full
+      if (length >= size) return;                      // full
       double temp = group.motors->get_temperature(m);  // PROS_ERR_F (infinity) while the motor's unplugged
       if (!std::isfinite(temp))
         length += snprintf(text + length, size - length, " --");
@@ -226,8 +227,8 @@ void runPreAutonomous() {
 
   // Holds the lift at ZERO and runs its states from here on. Zeroes the lift and arm where they sit now
   pros::Task([] { lift.liftControl(); }, "lift");
-  pros::Task([] { claw.clawControl(); }, "claw");  // autoclose waits
-  pros::Task([] { liftRpmTask(); }, "lift rpm");   // for the Brain screen
+  pros::Task([] { claw.clawControl(); }, "claw");       // autoclose waits
+  pros::Task([] { liftRpmTask(); }, "lift rpm");        // for the Brain screen
   pros::Task([] { driveWattsTask(); }, "drive watts");  // for the Brain screen
 
   // Zero tracking wheels before odometry starts so readings begin cleanly at 0
@@ -249,9 +250,9 @@ void runPreAutonomous() {
   addRoutine("Path Example", pathExample);
   addRoutine("Profiled Example", profiledExample);
   addRoutine("Drive Calibration", calibrateDrive);  // For the simulator (see the docs: Simulator > Calibrating)
-  setSelectorInfo(liftInfo);           // lift height, lift rpm and arm angle on the selector screen
-  setSelectorInfo(driveWattsInfo, 2);  // under it, the watts of each drive motor
-  setSelectorInfo(motorTempInfo, 3);   // under that, the temperature of every drive, lift and arm motor
+  setSelectorInfo(liftInfo);                        // lift height, lift rpm and arm angle on the selector screen
+  setSelectorInfo(driveWattsInfo, 2);               // under it, the watts of each drive motor
+  setSelectorInfo(motorTempInfo, 3);                // under that, the temperature of every drive, lift and arm motor
   startAutonSelector();
 
   telemetry.start();  // after everything it reads: the devices and subsystems above
