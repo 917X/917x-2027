@@ -12,7 +12,7 @@ void disabled() {
 }  // also cancels an autoclose that's waiting
 void competition_initialize() {}
 void autonomous() {
-  sawp();
+  runAutonomous();  // runs sawp() - see src/rw-user.cpp
   // togglePiston.set(true);
   // pros::delay(500);
   // driveTo(10, 700, true, 8);
