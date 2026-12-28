@@ -363,7 +363,9 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
     $('mech').innerHTML =
       (s.lift >= 0 ? `<span class="k">Lift</span><span>${fmt(s.lift, 0)}° of motor above the bottom</span>` : '') +
       (s.arm >= 0 ? `<span class="k">Arm</span><span>${fmt(s.arm, 1)}° from the front stop</span>` : '') +
-      `<span class="k">Pistons</span><span class="mono">${[...s.adi].map((b, i) => 'ABCDEFGH'[i] + (b === '1' ? '●' : '○')).join(' ')}</span>`;
+      `<span class="k">Pistons</span><span class="mono">${[...s.adi].map((b, i) => 'ABCDEFGH'[i] + (b === '1' ? '●' : '○')).join(' ')}</span>` +
+      // Each field toggle's color as set (SC4): "" while it's off its seat or a robot's touching it
+      (s.toggles ? `<span class="k">Toggles</span><span>${Object.entries(s.toggles).map(([wall, c]) => `${wall} ${c || 'not set'}`).join(', ')}</span>` : '');
     $('motors').innerHTML = '<tr><th>Port</th><th></th><th>Volts</th><th>RPM</th><th>Deg</th><th>Amps</th></tr>' +
       s.motors.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${fmt(r[2], 1)}</td><td>${fmt(r[3], 0)}</td><td>${fmt(r[4], 0)}</td><td>${fmt(r[5], 2)}</td></tr>`).join('');
     $('sensors').innerHTML =

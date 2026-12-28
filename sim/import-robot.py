@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Maintainer tool: turns the robot's STEP export (Fusion 360, Onshape, Inventor...) into sim/robot.glb, with one node
-per simulated body - base (the chassis), mid, front (the lift carriage), arm, claw - the node names robot-body.txt's
-cad.body.* settings use, and a node for each part that moves on its own in the replay (drive wheels, their rollers,
-claw jaws, pneumatic cylinders). import-cad.py then makes the collision shapes from it, and the replay draws it.
+per simulated body - base (the chassis), mid, front (the lift carriage), arm, claw, toggler (the toggle flaps' rotor) -
+the node names robot-body.txt's cad.body.* settings use, and a node for each part that moves on its own in the replay
+(drive wheels, their rollers, claw jaws, pneumatic cylinders). import-cad.py then makes the collision shapes from it,
+and the replay draws it.
 
 Needs OCP, numpy and fast-simplification (not part of the simulator's build):
     uv venv -p 3.12 /tmp/occ && VIRTUAL_ENV=/tmp/occ uv pip install cadquery-ocp numpy fast-simplification
@@ -13,7 +14,7 @@ Needs OCP, numpy and fast-simplification (not part of the simulator's build):
 robot-parts.txt ("#" starts a comment). <part> is a part's name in the assembly ("Claw:1"), or the end of its path
 through the assembly ("Arm claw and differential updates:1/Bearing Flat:2") when the name isn't unique. A part goes to
 the node of the deepest, then last, line that matches it; unlisted parts are the base. Positions are the STEP's mm.
-    <body> = <part>          mid, front, arm or claw: that part and everything under it
+    <body> = <part>          mid, front, arm, claw, toggler or base: that part and everything under it
     joint <body> = x y z     where that body turns: the body node's origin, where import-cad.py and the simulator put
                              its hinge
     wheel = <part>           a drive wheel: its own node wheel_<l|r><f|r> by where it is (robot-body.txt's cad.forward,
@@ -53,7 +54,7 @@ import tempfile
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BODIES = ("base", "mid", "front", "arm", "claw")
+BODIES = ("base", "mid", "front", "arm", "claw", "toggler")
 # Finishes: base color (None: the CAD's), metalness, roughness. Glossy and matte as the real parts are
 FINISHES = {
     "aluminum": ([0.78, 0.79, 0.80], 1.0, 0.34),   # bare 6061, a little brushed
@@ -572,6 +573,8 @@ def main():
         out["meshes"].append({"primitives": [{"attributes": {"POSITION": len(out["accessors"]) - 2},
                                               "indices": len(out["accessors"]) - 1, "material": material(None, a["finish"])}]})
         out["nodes"].append({"name": f"{name} (from the photos)", "mesh": len(out["meshes"]) - 1})
+        if a["kind"] == "sleeve":
+            out["nodes"][-1]["extras"] = {"kind": "sleeve"}  # soft: import-cad.py leaves it out of the collision shapes
         out["nodes"][node_index[a["parent"]]]["children"].append(len(out["nodes"]) - 1)
         triangles[top(a["parent"])] = triangles.get(top(a["parent"]), 0) + len(tris)
     for n in out["nodes"]:

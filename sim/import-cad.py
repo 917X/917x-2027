@@ -143,6 +143,8 @@ def main():
         name = n.get("name", "")
         if name in hide:
             return
+        if n.get("extras", {}).get("kind") == "sleeve":
+            return  # A cable sleeve (import-robot.py): a soft loop, drawn but not collided
         body = bodies.get(name, body)
         world = mat_mul(parent, node_matrix(n))
         robot = mat_mul(cad_to_robot, world)

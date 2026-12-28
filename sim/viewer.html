@@ -1455,7 +1455,7 @@ function start() {
     // A body's frame in the robot frame at the CAD's pose: the robot frame itself for the chassis, lift stages, arm and
     // claw (the simulator builds them so); for other bodies (wheels) where it was at the first frame, from the chassis
     const chassisPose0 = bodyById.get(W.robotId) && poseMatrix(bodyById.get(W.robotId).pose).invert();
-    const classic = new Set(['chassis', 'mid', 'carriage', 'arm', 'claw'].map(n => W.bodies.find(b => b.name === 'robot ' + n)?.id));
+    const classic = new Set(['chassis', 'mid', 'carriage', 'arm', 'claw', 'toggler'].map(n => W.bodies.find(b => b.name === 'robot ' + n)?.id));
     const bodyFrames = new Map();
     function bodyFrame(id) {
       if (!bodyFrames.has(id))

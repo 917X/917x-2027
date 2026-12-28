@@ -102,6 +102,18 @@ arm.level_angle = 0          # flat model only
 arm.load = 0.15              # flat model only
 arm.time_constant_s = 0.05   # flat model only
 
+# Toggler (3D): the flap rotors across the top of the intake end (robot-parts.txt), on their center screws' axis (the
+# robot's x, 6.29 in forward, 13.28 in up), turned by toggleMotor (port 3, rw-config.cpp: LEFT held runs it at 60) through
+# 8T:8T chains: 1:1. The CAD has two 5.5 W motors on its drive shaft; the code runs one. + turns the rotors so their front
+# sweeps down (INFERENCE: the code only ever runs it +, and that way rolls a field toggle's outward face - its own
+# alliance's color on that alliance's side - up into the field, physics3d.cpp TOGGLES)
+cad.body.toggler = toggler
+mass.toggler = 0.29 0.00 6.29 13.28  # the CAD's rotor parts at their materials: flaps, angles, gears, screws (132 g)
+toggler.motors = 3
+toggler.motor_watts = 5.5
+toggler.ratio = 1            # motor turns per rotor turn
+toggler.friction = 0.02      # GUESS: the screws turning in bearing flats, the chains
+
 # Claw (3D): pistons and sensor, positions in the robot frame at the CAD's pose (inches: x right, y forward, z up). The
 # claw is pinned to the arm's end and turns with it, turned against it only by its two tilt cylinders (25 mm stroke,
 # on a 13.1 mm lever; cad-measurements.md 5). As the CAD has them (extended) its jaws point 45 degrees down and out

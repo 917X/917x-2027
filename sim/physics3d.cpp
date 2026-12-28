@@ -23,6 +23,7 @@
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/GearConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -139,7 +140,8 @@ const char* kindName(Kind k) {
 }
 bool robotKind(Kind k) { return k == K_ROBOT || k == K_WHEEL; }
 
-struct Part { std::string mesh; std::string color; double opacity = 1; };
+// A body's drawing: a mesh, colored, turned on the body by quat
+struct Part { std::string mesh; std::string color; double opacity = 1; double quat[4] = {0, 0, 0, 1}; };
 struct Thing {
   BodyID id;
   std::string name;
@@ -169,6 +171,21 @@ struct Loader {
   double wait = 0.3;     // How long after one's taken the drive team drops in the next
   int loaded = 0;        // Match loads dropped into it so far
 };
+// A field toggle (TOGGLES below): the triangle turning on its axle, its brackets on the wall, and how it's set (SC4)
+struct ToggleInfo {
+  std::string wall;           // north, east, south, west: the wall it's on, in the code's field frame
+  int body = -1, mount = -1;  // things: the triangle, its brackets
+  RVec3 mount0;               // Where its brackets were made (perturbField moves them with their wall)
+  Vec3 axle, along;           // The triangle's axle and its direction, in the brackets' frame (inches)
+  Vec3 faces[3];              // Each face's outward normal in the triangle's own frame
+  std::string colors[3];      // ...and its color
+  Vec3 shown;                 // In the brackets' frame: the way the face it's set to faces (up and into the field)
+  Quat rest;                  // The triangle's turn as made (seated, yellow showing)
+  Ref<SixDOFConstraint> joint;
+  bool touched = false;       // A robot touching it this step
+  std::string set = "yellow";      // The color it's set to now (SC4), "" = none (not seated, or a robot on it)
+  std::string flipped = "yellow";  // The last color it was set to
+};
 // A goal and its stack (SC2): a Pin nested in the goal, then a Cup nested on that Pin, a Pin in that Cup...
 struct GoalInfo {
   std::string name;
@@ -189,6 +206,7 @@ struct World {
   std::map<uint32_t, int> by_body;  // BodyID index -> things index
   std::vector<Loader> loaders;
   std::vector<GoalInfo> goals;
+  std::vector<ToggleInfo> toggles;
   // The official field's pin (field-override.bin): its two halves, for match loads
   std::vector<std::string> pin_meshes;
   bool cad_field = false;
@@ -200,9 +218,10 @@ struct World {
   RefConst<Shape> pin_shape, cup_shape;
   // Robot
   BodyModel body;
-  int chassis = -1, carriage = -1, arm = -1, claw = -1, mid = -1;
+  int chassis = -1, carriage = -1, arm = -1, claw = -1, mid = -1, toggler = -1;
   Ref<SliderConstraint> lift_joint, mid_joint;  // mid_joint: a cascade's middle stage on the chassis (lift_joint on it)
-  Ref<HingeConstraint> arm_joint, claw_joint;
+  Ref<HingeConstraint> arm_joint, claw_joint, toggler_joint;
+  double toggler_turned = 0, toggler_last = 0;  // The toggler's hinge: turned since the start (rad, about the robot's x)
   Ref<FixedConstraint> grip;
   int held = -1;  // things index of the held pin
   // Hinge angles only go -180..180 and the arm swings further, so its joints count from the middle of its swing
@@ -321,6 +340,10 @@ class Contacts final : public ContactListener {
       s.mCombinedRestitution = 0;
     }
     if ((ka == K_ROBOT && kb == K_WALL) || (kb == K_ROBOT && ka == K_WALL)) w->touching_wall = true;
+    // A robot touching a toggle: it isn't set while it is (SC4b)
+    if ((ka == K_TOGGLE && robotKind(kb)) || (kb == K_TOGGLE && robotKind(ka)))
+      for (ToggleInfo& t : w->toggles)
+        if (t.body == ta || t.body == tb) t.touched = true;
     // A pin or cup barely moves the robot (50-60 g against 5.7 kg). The robot's parts are boxes around the CAD's
     // parts, with pockets between them: a cup wedged in one would otherwise get squeezed and fling the robot
     bool small_a = ka == K_PIN || ka == K_CUP, small_b = kb == K_PIN || kb == K_CUP;
@@ -638,6 +661,225 @@ RefConst<Shape> hullOf(const Mesh& m) {
   return hull(points);
 }
 
+// ============================================================================
+// TOGGLES
+// ============================================================================
+// A toggle (game manual v2.2: glossary "Toggle", SC4; Appendix A "Toggle Specifications", "Toggle Assembly - Starting
+// Orientation"; the field CAD's 276-9250-120): a rounded triangle 25.8 in long, faces 2.05 in wide, on an axle through
+// its middle - 1.19 in from its corners, 0.84 in from its faces - held over the wall by a bracket at each end. One face
+// lies flat on the brackets' ramps, sloped 30 degrees down out of the field: seated (SC4a), the face up and into the
+// field the color it shows. Its axle rides in a slot up each bracket, so it turns only by rolling over a corner, its
+// axle lifted 0.35 in: three seated places 120 degrees apart, its weight holding it in each. Each starts yellow up and
+// into the field, its side's alliance color facing out of it. Which quadrant's yellow pin halves it owns (SC5): the one
+// at its wall - in the code's field frame red at the east and south walls, blue at the north and west
+const double TOGGLE_MASS_KG = 0.37;    // ESTIMATE: the CAD's extrusion (316 cm3) and end caps (2 x 17) at ABS's 1.05 g/cm3
+// Its axle's hubs sit in the bottom of a slot up each bracket: they can rise 0.48 in, the slot leaning 12 degrees out
+// of the field (the CAD's brackets)
+const double TOGGLE_SLOT_IN = 0.48, TOGGLE_SLOT_LEAN_DEG = 12;
+const double TOGGLE_AXLE_NM = 0.003;   // ESTIMATE: its hubs dragging on the axle (0.3 x its weight on a 2.5 mm pin)
+// ESTIMATE: friction of its plastic, and of the brackets' sheet metal (Jolt takes the geometric mean of the two: plastic
+// on steel 0.27; plastic on the robot's parts, 0.4, 0.35)
+const double TOGGLE_FRICTION = 0.3, TOGGLE_BRACKET_FRICTION = 0.25;
+const double TOGGLE_SEATED_DEG = 3, TOGGLE_SEATED_IN = 0.03, TOGGLE_STILL_RAD_S = 0.5;  // Seated, at rest: this close
+const char* TOGGLE_CAP = "#25282e";    // Its end caps and axle heads (the manual's pictures: black)
+
+// One of the CAD's toggles: its brackets stay put (drawn, and a ramp under each that a face sits on); the triangle - its
+// extrusion, each face its color, its end caps and axle heads - is a body of its own, origin on its axle. replaced:
+// the CAD meshes it draws differently, for loadCadField to drop
+void addToggle(const std::string& name, const std::vector<Part>& parts, double x, double y, double z, Quat rot,
+               std::set<std::string>& replaced) {
+  struct Piece { const Part* part; const Mesh* mesh; Vec3 lo, hi; };
+  std::vector<Piece> brackets, turning;
+  for (const Part& part : parts) {
+    const Mesh& m = w->meshes[part.mesh];
+    Piece p{&part, &m, Vec3::sReplicate(1e9f), Vec3::sReplicate(-1e9f)};
+    double bottom = 1e9;
+    for (size_t i = 0; i + 2 < m.positions.size(); i += 3) {
+      Vec3 v(m.positions[i], m.positions[i + 1], m.positions[i + 2]);
+      p.lo = Vec3::sMin(p.lo, v);
+      p.hi = Vec3::sMax(p.hi, v);
+      bottom = std::min(bottom, z + (rot * v).GetZ());
+    }
+    (bottom < WALL_H ? brackets : turning).push_back(p);  // The brackets reach down onto the wall
+  }
+  // The extrusion: the longest piece, along its length. The axle heads: the thinnest along it, centered on the axle
+  auto extent = [](const Piece& p, int k) { return p.hi[k] - p.lo[k]; };
+  const Piece* prism = &turning[0];
+  for (const Piece& p : turning) if ((p.hi - p.lo).ReduceMax() > (prism->hi - prism->lo).ReduceMax()) prism = &p;
+  Vec3 size = prism->hi - prism->lo;
+  int L = size.GetX() >= size.GetY() && size.GetX() >= size.GetZ() ? 0 : (size.GetY() >= size.GetZ() ? 1 : 2);
+  const Piece* head = &turning[0];
+  for (const Piece& p : turning) if (extent(p, L) < extent(*head, L)) head = &p;
+  Vec3 axle = (head->lo + head->hi) * 0.5f, along = Vec3::sZero();
+  axle.SetComponent(L, (prism->lo[L] + prism->hi[L]) * 0.5f);
+  along.SetComponent(L, 1);
+  // Its faces: out of the field (its side's color), up and into it (yellow), down and into it (on the ramps)
+  Vec3 out = rot.Conjugated() * Vec3(float(x), float(y), 0).Normalized();
+  out = (out - along * out.Dot(along)).Normalized();
+  ToggleInfo t;
+  bool red_side = name.find("Red") != std::string::npos;
+  Vec3 turned[2] = {Quat::sRotation(along, float(2 * PI / 3)) * out, Quat::sRotation(along, float(-2 * PI / 3)) * out};
+  bool first_up = (rot * turned[0]).GetZ() > 0;
+  t.faces[0] = first_up ? turned[0] : turned[1];
+  t.faces[1] = out;
+  t.faces[2] = first_up ? turned[1] : turned[0];
+  t.colors[0] = YELLOW;
+  t.colors[1] = red_side ? RED : BLUE;
+  t.colors[2] = red_side ? BLUE : RED;
+  t.shown = t.faces[0];
+  t.axle = axle;
+  t.along = along;
+  float inradius = 0;
+  for (size_t i = 0; i + 2 < prism->mesh->positions.size(); i += 3) {
+    Vec3 v(prism->mesh->positions[i], prism->mesh->positions[i + 1], prism->mesh->positions[i + 2]);
+    inradius = std::max(inradius, (v - axle).Dot(out));
+  }
+
+  // The turning pieces' drawings, from the axle (made once for each of the CAD's toggles: two of each side). The
+  // extrusion's triangles each go to the face they're nearest (its rounded corners split between two), or the ends.
+  // The CAD lists each end cap and axle head twice but has one mesh, at one end: the other end's is it turned half way
+  // round its middle line through the axle
+  std::vector<Part> drawn;
+  auto shifted = [&](const Mesh& m, const std::string& mesh_name, std::function<int(const Vec3&)> pick, int groups) {
+    std::vector<Mesh*> out_meshes;
+    for (int g = 0; g < groups; g++) out_meshes.push_back(&w->meshes[mesh_name + (groups > 1 ? ":" + std::to_string(g) : "")]);
+    if (!out_meshes[0]->positions.empty()) return;  // Made for the other toggle like it
+    for (size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+      Vec3 c[3];
+      for (int k = 0; k < 3; k++) c[k] = Vec3(m.positions[m.indices[i + k] * 3], m.positions[m.indices[i + k] * 3 + 1], m.positions[m.indices[i + k] * 3 + 2]);
+      Vec3 n = (c[1] - c[0]).Cross(c[2] - c[0]);
+      Mesh& o = *out_meshes[pick(n.IsNearZero() ? Vec3::sZero() : n.Normalized())];
+      uint32_t base = (uint32_t)o.positions.size() / 3;
+      for (int k = 0; k < 3; k++) {
+        Vec3 v = c[k] - axle;
+        o.positions.insert(o.positions.end(), {v.GetX(), v.GetY(), v.GetZ()});
+        o.indices.push_back(base + k);
+      }
+    }
+  };
+  std::string base = "toggle " + std::string(red_side ? "red" : "blue") + " side";
+  shifted(*prism->mesh, base + " faces", [&](const Vec3& n) {
+    if (std::fabs(n.Dot(along)) > 0.7f) return 3;
+    int best = 0;
+    for (int f = 1; f < 3; f++) if (n.Dot(t.faces[f]) > n.Dot(t.faces[best])) best = f;
+    return best;
+  }, 4);
+  for (int f = 0; f < 4; f++) drawn.push_back({base + " faces:" + std::to_string(f), f < 3 ? t.colors[f] : TOGGLE_CAP, 1});
+  replaced.insert(prism->part->mesh);
+  Quat other_end = Quat::sRotation(out, float(PI));
+  std::set<std::string> seen;
+  for (const Piece& p : turning) {
+    if (&p == prism) continue;
+    std::string mesh_name = base + " " + (&p == head || p.part->mesh == head->part->mesh ? "axle head" : "end cap");
+    shifted(*p.mesh, mesh_name, [](const Vec3&) { return 0; }, 1);
+    Part part{mesh_name, TOGGLE_CAP, 1};
+    if (!seen.insert(p.part->mesh).second) {
+      part.quat[0] = other_end.GetX(); part.quat[1] = other_end.GetY(); part.quat[2] = other_end.GetZ(); part.quat[3] = other_end.GetW();
+    }
+    drawn.push_back(part);
+    replaced.insert(p.part->mesh);
+  }
+
+  // The brackets, each with a ramp the face down and into the field sits on: where its sheet's top is in that face's
+  // plane under the extrusion
+  StaticCompoundShapeSettings ramps;
+  Vec3 down = t.faces[2], across = down.Cross(along).Normalized();
+  Quat ramp_turn = Mat44(Vec4(along, 0), Vec4(across, 0), Vec4(down, 0), Vec4(0, 0, 0, 1)).GetQuaternion().Normalized();
+  const float RAMP_HALF = 0.05f;
+  std::vector<Part> bracket_parts;
+  for (const Piece& b : brackets) {
+    bracket_parts.push_back(*b.part);
+    Vec3 lo = Vec3::sReplicate(1e9f), hi = Vec3::sReplicate(-1e9f);  // (along, across) of its ramp's top
+    for (size_t i = 0; i + 2 < b.mesh->positions.size(); i += 3) {
+      Vec3 v = Vec3(b.mesh->positions[i], b.mesh->positions[i + 1], b.mesh->positions[i + 2]) - axle;
+      if (std::fabs(v.Dot(down) - inradius) > 0.06f || v[L] + axle[L] < prism->lo[L] || v[L] + axle[L] > prism->hi[L]) continue;
+      Vec3 p(v.Dot(along), v.Dot(across), 0);
+      lo = Vec3::sMin(lo, p);
+      hi = Vec3::sMax(hi, p);
+    }
+    if (hi.GetX() <= lo.GetX()) continue;
+    Vec3 c = axle + down * (inradius + RAMP_HALF) + along * (lo.GetX() + hi.GetX()) / 2 + across * (lo.GetY() + hi.GetY()) / 2;
+    ramps.AddShape(c * float(IN), ramp_turn, box((hi.GetX() - lo.GetX()) / 2, (hi.GetY() - lo.GetY()) / 2, RAMP_HALF));
+  }
+  std::string wall = std::fabs(x) > std::fabs(y) ? (x > 0 ? "east" : "west") : (y > 0 ? "north" : "south");
+  t.wall = wall;
+  t.mount = addThing("toggle " + wall + " brackets", K_TOGGLE, ramps.Create().Get(), x, y, z, rot, false, 0,
+                     TOGGLE_BRACKET_FRICTION, bracket_parts);
+  t.mount0 = w->physics.GetBodyInterface().GetPosition(w->things[t.mount].id);
+  std::vector<Vec3> hull_points;
+  for (size_t i = 0; i + 2 < prism->mesh->positions.size(); i += 3)
+    hull_points.push_back(Vec3(prism->mesh->positions[i], prism->mesh->positions[i + 1], prism->mesh->positions[i + 2]) - axle);
+  Vec3 at_axle = Vec3(float(x), float(y), float(z)) + rot * axle;
+  t.body = addThing("toggle " + wall, K_TOGGLE, hullOf(std::vector<std::vector<Vec3>>{hull_points}), at_axle.GetX(),
+                    at_axle.GetY(), at_axle.GetZ(), rot, true, TOGGLE_MASS_KG, TOGGLE_FRICTION, drawn);
+  {
+    // Awake always: held still by a robot long enough it slept, and stayed up on its corner once the robot left
+    BodyLockWrite lock(w->physics.GetBodyLockInterface(), w->things[t.body].id);
+    lock.GetBody().SetAllowSleeping(false);
+  }
+  t.rest = rot;
+  w->toggles.push_back(t);
+}
+
+// The toggles on their axles, in their brackets' slots - once the brackets are where this event's field has them
+// (perturbField moves them with their walls)
+void setupToggles() {
+  BodyInterface& bi = w->physics.GetBodyInterface();
+  for (ToggleInfo& t : w->toggles) {
+    RVec3 mount;
+    Quat turn;
+    bi.GetPositionAndRotation(w->things[t.mount].id, mount, turn);
+    RVec3 axle = mount + turn * (t.axle * float(IN));
+    bi.SetPosition(w->things[t.body].id, axle, EActivation::DontActivate);
+    w->things[t.body].pose0[0] = axle.GetX() / IN;
+    w->things[t.body].pose0[1] = axle.GetY() / IN;
+    SixDOFConstraintSettings s;
+    s.mSpace = EConstraintSpace::WorldSpace;
+    s.mPosition1 = s.mPosition2 = axle;
+    // Y: up its brackets' slots, leaning out of the field
+    Vec3 along = turn * t.along, out = turn * t.faces[1];
+    float lean = float(TOGGLE_SLOT_LEAN_DEG * PI / 180);
+    s.mAxisX1 = s.mAxisX2 = along;
+    s.mAxisY1 = s.mAxisY2 = (Vec3::sAxisZ() * std::cos(lean) + out * std::sin(lean)).Normalized();
+    s.MakeFixedAxis(SixDOFConstraintSettings::EAxis::TranslationX);
+    s.SetLimitedAxis(SixDOFConstraintSettings::EAxis::TranslationY, 0, float(TOGGLE_SLOT_IN * IN));
+    s.MakeFixedAxis(SixDOFConstraintSettings::EAxis::TranslationZ);
+    s.MakeFreeAxis(SixDOFConstraintSettings::EAxis::RotationX);
+    s.MakeFixedAxis(SixDOFConstraintSettings::EAxis::RotationY);
+    s.MakeFixedAxis(SixDOFConstraintSettings::EAxis::RotationZ);
+    s.mMaxFriction[SixDOFConstraintSettings::EAxis::RotationX] = float(TOGGLE_AXLE_NM);
+    t.joint = static_cast<SixDOFConstraint*>(bi.CreateConstraint(&s, w->things[t.mount].id, w->things[t.body].id));
+    w->physics.AddConstraint(t.joint);
+  }
+}
+
+// After each step: how each toggle's set (SC4) - seated (a face flat on its ramps, its axle down, at rest) and no robot
+// touching it - and an event when it's set to a new color
+void updateToggles() {
+  BodyInterface& bi = w->physics.GetBodyInterface();
+  for (ToggleInfo& t : w->toggles) {
+    BodyID id = w->things[t.body].id;
+    RVec3 p, mount;
+    Quat q, turn;
+    bi.GetPositionAndRotation(id, p, q);
+    bi.GetPositionAndRotation(w->things[t.mount].id, mount, turn);
+    Quat from_rest = q * t.rest.Conjugated();
+    double angle = 2 * std::atan2(double(from_rest.GetXYZ().Dot(turn * t.along)), double(from_rest.GetW()));
+    double lift = (p - (mount + turn * (t.axle * float(IN)))).GetZ() / IN;
+    bool seated = std::fabs(std::remainder(angle, 2 * PI / 3)) < TOGGLE_SEATED_DEG * PI / 180 && lift < TOGGLE_SEATED_IN &&
+                  bi.GetAngularVelocity(id).Length() < TOGGLE_STILL_RAD_S;
+    Vec3 shown = turn * t.shown;
+    int face = 0;
+    for (int f = 1; f < 3; f++) if ((q * t.faces[f]).Dot(shown) > (q * t.faces[face]).Dot(shown)) face = f;
+    std::string color = t.colors[face] == RED ? "red" : t.colors[face] == BLUE ? "blue" : "yellow";
+    t.set = seated && !t.touched ? color : "";
+    if (!t.set.empty() && t.set != t.flipped) {
+      event(w->now, "toggle " + t.wall + " flipped to " + t.set);
+      t.flipped = t.set;
+    }
+  }
+}
+
 // The official field (field-override.bin, from import-field.py): goals, loaders, toggles, pins and cups
 bool loadCadField(const std::string& path) {
   std::ifstream in(path, std::ios::binary);
@@ -661,6 +903,7 @@ bool loadCadField(const std::string& path) {
   double t = -w->options.field_turn_deg * PI / 180;
   Quat turn = Quat::sRotation(Vec3::sAxisZ(), float(t));
   std::map<std::string, RefConst<Shape>> shapes;  // By kind + meshes
+  std::set<std::string> replaced;                 // CAD meshes drawn some other way (the toggles')
   int goal_count = 0;
   for (uint32_t b = u32(); b > 0; b--) {
     std::string name = str(), kind = str();
@@ -682,6 +925,12 @@ bool loadCadField(const std::string& path) {
     // Match loads wait outside the field in the CAD: each loader gets one from loadPin()
     bool movable = kind == "pin" || kind == "cup";
     if (movable && (std::fabs(pose[0]) > 71 || std::fabs(pose[1]) > 71)) continue;
+    if (kind == "toggle") {
+      double x, y;
+      fromCentered(pose[0], pose[1], x, y);
+      addToggle(name, parts, x, y, pose[2], turn * Quat(pose[3], pose[4], pose[5], pose[6]).Normalized(), replaced);
+      continue;
+    }
     if (!shapes.count(key)) {
       if (kind == "pin") {
         StaticCompoundShapeSettings compound;
@@ -785,6 +1034,7 @@ bool loadCadField(const std::string& path) {
       shapes.erase(key);  // The next loader cuts its own open side
     }
   }
+  for (const std::string& mesh : replaced) w->meshes.erase(mesh);
   return true;
 }
 
@@ -950,6 +1200,7 @@ void buildField() {
   if (loadCadField(w->options.field_file)) {
     perturbField();
     setupLoaders();
+    setupToggles();
     return;
   }
 
@@ -1284,7 +1535,7 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
   const double LB = 0.4536;
   std::map<std::string, double> volume, known;
   double total = 0, known_total = 0;
-  for (const char* name : {"chassis", "mid", "carriage", "arm", "claw"}) {
+  for (const char* name : {"chassis", "mid", "carriage", "arm", "claw", "toggler"}) {
     if (boxes[name].empty() || (!strcmp(name, "mid") && !stages)) continue;
     volume[name] = 0;
     for (BoxSpec& box : boxes[name]) {
@@ -1370,8 +1621,14 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
   w->carriage = make("carriage");
   w->arm = make("arm");
   w->claw = make("claw");
+  w->toggler = make("toggler");
+  if (w->toggler >= 0) {
+    // Its rotors spin at up to the motor's 200 rpm (21 rad/s), on a robot turning at up to 12 rad/s
+    BodyLockWrite lock(w->physics.GetBodyLockInterface(), w->things[w->toggler].id);
+    lock.GetBody().GetMotionProperties()->SetMaxAngularVelocity(60.0f);
+  }
   std::printf("Robot bodies (the body model's weights, the rest by CAD volume):");
-  for (const char* name : {"chassis", "mid", "carriage", "arm", "claw"})
+  for (const char* name : {"chassis", "mid", "carriage", "arm", "claw", "toggler"})
     if (shapes.count(name)) std::printf(" %s %.2f lb", name, body_kg[name] / LB);
   if (wheeled) std::printf(", %zu wheels %.2f lb each, %zu tracking pods %.2f lb each", b.wheels.size(), b.wheel_lb, w->options.pods.size(), b.pod_lb);
   std::printf("\n");
@@ -1635,6 +1892,45 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     w->claw_joint->SetTargetAngle(0);
     w->physics.AddConstraint(w->claw_joint);
   }
+  // The toggler's rotors on their center screws across the intake end, turning on and on. The drive team sets the robot
+  // down with its flaps clear of the field: against a toggle, the flaps as the CAD has them reach into it - turned round
+  // their hinge the least way that's clear
+  if (w->toggler >= 0) {
+    BodyID id = w->things[w->toggler].id;
+    RVec3 hinge = toWorld(origins["toggler"]);
+    RMat44 where;
+    RefConst<Shape> rotor;
+    {
+      BodyLockRead lock(w->physics.GetBodyLockInterface(), id);
+      where = lock.GetBody().GetCenterOfMassTransform();
+      rotor = lock.GetBody().GetShape();
+    }
+    RobotBlockers blockers;
+    auto clearAt = [&](double a) {
+      RMat44 turned = RMat44::sTranslation(hinge) * RMat44::sRotation(Quat::sRotation(arm_axis, float(a))) * RMat44::sTranslation(-hinge) * where;
+      CollideShapeSettings settings;
+      ClosestHitCollisionCollector<CollideShapeCollector> hit;
+      w->physics.GetNarrowPhaseQuery().CollideShape(rotor, Vec3::sReplicate(1), turned, settings, RVec3::sZero(), hit, {}, blockers);
+      return !hit.HadHit() || hit.mHit.mPenetrationDepth < 0.0005f;
+    };
+    for (int k = 0; k <= 36; k++) {
+      double a = (k % 2 ? 1 : -1) * ((k + 1) / 2) * 5 * PI / 180;
+      if (!clearAt(a)) continue;
+      Quat r = Quat::sRotation(arm_axis, float(a));
+      RVec3 p;
+      Quat q;
+      bi.GetPositionAndRotation(id, p, q);
+      bi.SetPositionAndRotation(id, hinge + r * Vec3(p - hinge), (r * q).Normalized(), EActivation::Activate);
+      break;
+    }
+    HingeConstraintSettings s;
+    s.mSpace = EConstraintSpace::WorldSpace;
+    s.mPoint1 = s.mPoint2 = toWorld(origins["toggler"]);
+    s.mHingeAxis1 = s.mHingeAxis2 = arm_axis;
+    s.mNormalAxis1 = s.mNormalAxis2 = normal;
+    w->toggler_joint = static_cast<HingeConstraint*>(bi.CreateConstraint(&s, w->things[w->chassis].id, w->things[w->toggler].id));
+    w->physics.AddConstraint(w->toggler_joint);
+  }
   // The arm starts where the body model says, the claw turned as its tilt port off has it
   if (w->arm >= 0) placeArm(w->body.arm.start_angle);
   w->claw_tilt = w->body.claw.tilt_off_deg;
@@ -1839,8 +2135,16 @@ void step(double dt) {
     bi.AddForce(w->things[w->mid].id, pull);
     bi.AddForce(w->things[w->carriage].id, -pull);
   }
+  for (ToggleInfo& t : w->toggles) t.touched = false;
   w->physics.Update(float(dt), 1, w->temp.get(), w->jobs.get());
   w->now += dt;
+  updateToggles();
+  // The toggler's turns, counted on past the hinge's half turn either way
+  if (w->toggler_joint) {
+    double now = w->toggler_joint->GetCurrentAngle();
+    w->toggler_turned += std::remainder(now - w->toggler_last, 2 * PI);
+    w->toggler_last = now;
+  }
   // Each omni roller's bushing drags with the load its axle carried this step
   for (World::RollerAxle& roller : w->roller_axles)
     roller.hinge->SetMaxFrictionTorque(float(roller.drag_m * roller.hinge->GetTotalLambdaPosition().Length() / dt));
@@ -2026,6 +2330,30 @@ void addArmTorque(double nm) {
   bi.AddTorque(w->things[w->carriage >= 0 ? w->carriage : w->chassis].id, -t);
 }
 void setArmFriction(double nm) { if (w->arm_joint) w->arm_joint->SetMaxFrictionTorque(float(nm)); }
+
+// The toggler's + is its front sweeping down: about the robot's -x
+bool hasToggler() { return w->toggler_joint != nullptr; }
+double togglerAngleDeg() { return -w->toggler_turned * 180 / PI; }
+double togglerRateDps() {
+  if (!w->toggler_joint) return 0;
+  BodyInterface& bi = w->physics.GetBodyInterface();
+  Vec3 rel = bi.GetAngularVelocity(w->things[w->toggler].id) - bi.GetAngularVelocity(w->things[w->chassis].id);
+  return -rel.Dot(chassisRotation() * Vec3::sAxisX()) * 180 / PI;
+}
+void addTogglerTorque(double nm) {
+  if (!w->toggler_joint) return;
+  Vec3 t = chassisRotation() * Vec3(float(-nm), 0, 0);
+  BodyInterface& bi = w->physics.GetBodyInterface();
+  bi.AddTorque(w->things[w->toggler].id, t);
+  bi.AddTorque(w->things[w->chassis].id, -t);
+}
+void setTogglerFriction(double nm) { if (w->toggler_joint) w->toggler_joint->SetMaxFrictionTorque(float(nm)); }
+
+std::vector<std::pair<std::string, std::string>> toggleStates() {
+  std::vector<std::pair<std::string, std::string>> out;
+  for (const ToggleInfo& t : w->toggles) out.push_back({t.wall, t.set});
+  return out;
+}
 
 void setClawTilt(double degrees) { w->claw_tilt = degrees; }
 
@@ -2377,8 +2705,10 @@ void event(double t, const std::string& text) { w->events.push_back({t, text}); 
 std::string scoreSummary() {
   int pins = 0, cups = 0;
   std::string where = placedSummary(&pins, &cups);
-  if (pins + cups == 0) return "nothing placed";
-  return std::to_string(pins) + " pins and " + std::to_string(cups) + " cups placed (" + where + ")";
+  std::string toggles;
+  for (const ToggleInfo& t : w->toggles) toggles += (toggles.empty() ? "; toggles " : ", ") + t.wall + " " + (t.set.empty() ? "not set" : t.set);
+  if (pins + cups == 0) return "nothing placed" + toggles;
+  return std::to_string(pins) + " pins and " + std::to_string(cups) + " cups placed (" + where + ")" + toggles;
 }
 
 std::string json(const std::string& glb_base64) {
@@ -2408,7 +2738,8 @@ std::string json(const std::string& glb_base64) {
     out += "],\"parts\":[";
     for (size_t k = 0; k < t.parts.size(); k++)
       out += std::string(k ? "," : "") + "{\"mesh\":\"" + t.parts[k].mesh + "\",\"color\":\"" + t.parts[k].color +
-             "\",\"opacity\":" + fmt(t.parts[k].opacity, 2) + ",\"pos\":[0,0,0],\"quat\":[0,0,0,1]}";
+             "\",\"opacity\":" + fmt(t.parts[k].opacity, 2) + ",\"pos\":[0,0,0],\"quat\":[" + fmt(t.parts[k].quat[0], 5) + "," +
+             fmt(t.parts[k].quat[1], 5) + "," + fmt(t.parts[k].quat[2], 5) + "," + fmt(t.parts[k].quat[3], 5) + "]}";
     out += "]}";
   }
   out += "],\"frames\":[";
@@ -2425,7 +2756,7 @@ std::string json(const std::string& glb_base64) {
     std::vector<std::pair<std::string, int>> map;
     for (auto& entry : w->body.cad_nodes) {
       int t = entry.first == "chassis" ? w->chassis : entry.first == "carriage" ? w->carriage : entry.first == "arm" ? w->arm
-            : entry.first == "claw" ? w->claw : entry.first == "mid" ? w->mid : -1;
+            : entry.first == "claw" ? w->claw : entry.first == "mid" ? w->mid : entry.first == "toggler" ? w->toggler : -1;
       if (t >= 0) map.push_back({entry.second, t});
     }
     map.insert(map.end(), w->wheel_nodes.begin(), w->wheel_nodes.end());

@@ -434,7 +434,7 @@ void stepMech(Mech& k, double dt) {
   if (model.kind == MechanismModel::WINCH) {
     taut = std::fabs(k.pos) > model.slack_deg / 2;
     gravity = taut ? (k.pos > 0 ? -model.load : model.load) : 0;
-  } else {
+  } else if (model.kind == MechanismModel::ARM) {
     gravity = -model.load * std::cos((k.pos / model.ratio - model.level_angle) * PI / 180.0);
   }
   // Inertia from the time constant: an unloaded mechanism reaches 63% of free speed in time_constant_s.
@@ -461,7 +461,7 @@ void stepMech(Mech& k, double dt) {
   if (model.kind == MechanismModel::WINCH) {
     double limit = model.slack_deg / 2 + model.top_deg;
     if (model.top_deg > 0 && std::fabs(k.pos) > limit) { k.pos = k.pos > 0 ? limit : -limit; k.vel = 0; }
-  } else {
+  } else if (model.kind == MechanismModel::ARM) {
     double back = model.back_stop * model.ratio;
     if (k.pos < 0) { k.pos = 0; k.vel = std::max(k.vel, 0.0); }
     if (k.pos > back) { k.pos = back; k.vel = std::min(k.vel, 0.0); }
@@ -654,6 +654,19 @@ void arm3d(Mech& k) {
   for (int32_t p : k.ports) { motors()[p].raw_deg = k.pos; motors()[p].rpm = k.vel / 6.0; }
 }
 
+// The toggler: its motor's torque through the chains onto the rotors' hinge (the bodies do their inertia and whatever
+// the flaps hit - a field toggle). Turned on and on, its motor's position counts every turn
+void toggler3d(Mech& k) {
+  k.pos = p3::togglerAngleDeg() * k.model.ratio;
+  k.vel = p3::togglerRateDps() * k.model.ratio;
+  double drive = 0;
+  for (int32_t p : k.ports) drive += motorTorqueFraction(motors()[p], k.pos, k.vel, k.stall);
+  double n = (double)k.ports.size();
+  p3::addTogglerTorque(drive * k.stall * k.model.ratio);
+  p3::setTogglerFriction(k.model.friction * n * k.stall * k.model.ratio);
+  for (int32_t p : k.ports) { motors()[p].raw_deg = k.pos; motors()[p].rpm = k.vel / 6.0; }
+}
+
 void physicsStep3d(double dt) {
   for (auto& entry : motors()) {
     MotorState& m = entry.second;
@@ -668,6 +681,7 @@ void physicsStep3d(double dt) {
   for (Mech& k : mechs) {
     if (k.model.kind == MechanismModel::WINCH && p3::hasLift()) lift3d(k, dt);
     else if (k.model.kind == MechanismModel::ARM && p3::hasArm()) arm3d(k);
+    else if (k.model.kind == MechanismModel::ROTOR && p3::hasToggler()) toggler3d(k);
     else stepMech(k, dt);
   }
   // Pistons: each valve change takes the valve and cylinder a moment, longer as the air runs down, and uses some air
@@ -959,7 +973,8 @@ Sample takeSample() {
   s.rv = sideVolts(robot.right_ports);
   s.lift = -1;
   s.arm = -1;
-  for (const Mech& k : mechs) (k.model.kind == MechanismModel::WINCH ? s.lift : s.arm) = k.height();
+  for (const Mech& k : mechs)
+    if (k.model.kind != MechanismModel::ROTOR) (k.model.kind == MechanismModel::WINCH ? s.lift : s.arm) = k.height();
   if (world3d && p3::hasLift()) s.lift = p3::carriageHeight() / (robot.body.lift.sensor_per_motor * robot.body.lift.in_per_sensor_deg);
   if (world3d && p3::hasArm()) s.arm = p3::armAngleDeg();
   s.touch = touching;
@@ -1273,8 +1288,9 @@ void setup(const RobotSetup& robot_setup, const WorldSetup& world_setup, const B
       double free_rpm = motors()[k.ports[0]].free_rpm;
       k.free_dps = free_rpm * 6.0;
       k.stall = stallNm(model.motor_watts, free_rpm);
-      // WINCH: on the bottom with the string just taut. ARM: start_angle from the front stop
-      k.pos = model.kind == MechanismModel::WINCH ? model.slack_deg / 2 + 1e-6 : model.start_angle * model.ratio;
+      // WINCH: on the bottom with the string just taut. ARM: start_angle from the front stop. ROTOR: where it is
+      k.pos = model.kind == MechanismModel::WINCH ? model.slack_deg / 2 + 1e-6
+            : model.kind == MechanismModel::ARM ? model.start_angle * model.ratio : 0;
       k.start = k.pos;
       for (int32_t p : k.ports) {
         MotorState& m = motors()[p];
@@ -1286,6 +1302,7 @@ void setup(const RobotSetup& robot_setup, const WorldSetup& world_setup, const B
     };
     if (robot.body.has_lift) addMech(robot.body.lift);
     if (robot.body.has_arm) addMech(robot.body.arm);
+    if (robot.body.has_toggler) addMech(robot.body.toggler);
   }
   // Distance sensors, each with its own error this run
   RandomStream distance_rng(seed, "distance sensors");
@@ -1469,7 +1486,8 @@ std::string liveState() {
     bool left = std::count(robot.left_ports.begin(), robot.left_ports.end(), p) > 0;
     bool right = std::count(robot.right_ports.begin(), robot.right_ports.end(), p) > 0;
     const char* role = left ? "left drive" : right ? "right drive" : m.mech < 0 ? ""
-                     : mechs[m.mech].model.kind == MechanismModel::WINCH ? "lift" : "arm";
+                     : mechs[m.mech].model.kind == MechanismModel::WINCH ? "lift"
+                     : mechs[m.mech].model.kind == MechanismModel::ARM ? "arm" : "toggler";
     data << (first ? "" : ",") << "[" << p + 1 << ",\"" << role << "\"," << fmt(motorAppliedMv(p) / 1000) << ","
          << fmt(motorRpm(p)) << "," << fmt(motorPositionDeg(p)) << "," << fmt(motorCurrentMa(p) / 1000) << "]";
     first = false;
@@ -1498,7 +1516,15 @@ std::string liveState() {
   data << "],\"adi\":\"";
   for (int p = 1; p <= 8; p++) data << (adi_out[p] ? '1' : '0');
   data << "\"";
-  if (world3d) data << ",\"poses\":[" << p3::livePoses() << "],\"events\":[" << p3::liveEvents() << "]";
+  if (world3d) {
+    data << ",\"poses\":[" << p3::livePoses() << "],\"events\":[" << p3::liveEvents() << "],\"toggles\":{";
+    first = true;
+    for (const auto& toggle : p3::toggleStates()) {
+      data << (first ? "" : ",") << "\"" << toggle.first << "\":\"" << toggle.second << "\"";  // "": not set (SC4)
+      first = false;
+    }
+    data << "}";
+  }
   data << "}";
   return data.str();
 }

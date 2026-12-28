@@ -1,6 +1,6 @@
 // The robot's body for the simulator: its footprint and weight, and the mechanisms its motors drive (a string-winch
-// lift, a geared arm). Read from sim/robot-body.txt; without that file the robot is a square of --size inches and
-// every non-drive motor just spins freely.
+// lift, a geared arm, a free-turning rotor). Read from sim/robot-body.txt; without that file the robot is a square of
+// --size inches and every non-drive motor just spins freely.
 #pragma once
 #include <cctype>
 #include <cstdint>
@@ -16,7 +16,7 @@ namespace rwsim {
 
 // A motor-driven mechanism. Positions are in motor degrees, loads are fractions of ONE motor's stall torque.
 struct MechanismModel {
-  enum Kind { WINCH, ARM } kind = WINCH;
+  enum Kind { WINCH, ARM, ROTOR } kind = WINCH;  // ROTOR: turns on and on, no stops, no gravity (the toggler)
   std::vector<int32_t> ports;   // Motor ports as written in the robot code (sign ignored)
   double motor_watts = 11;      // 11 W or 5.5 W motors
   int32_t sensor_port = 0;      // Rotation sensor on it (0 = none)
@@ -28,7 +28,7 @@ struct MechanismModel {
   // top_deg: the top of travel, above the bottom (0 = no top stop)
   double slack_deg = 60, top_deg = 0;
   // ARM: degrees of motor per degree of arm, its stops (arm degrees, 0 = the front stop), where it's level and
-  // pointing forward, and where it starts
+  // pointing forward, and where it starts. ROTOR: degrees of motor per degree of rotor
   double ratio = 1, back_stop = 180, level_angle = 0, start_angle = 180;
   double cad_angle = 0;  // ARM: where the CAD has it (arm degrees from the front stop)
   // 3D WINCH: inches the carriage rises per sensor degree
@@ -62,8 +62,8 @@ struct BodyModel {
   // How easily contacts push the robot sideways and turn it, compared with pushing it forward or back
   // (the wheels' grip resists sideways sliding)
   double side_push = 0.3, turn_push = 0.6;
-  bool has_lift = false, has_arm = false;
-  MechanismModel lift, arm;
+  bool has_lift = false, has_arm = false, has_toggler = false;
+  MechanismModel lift, arm, toggler;  // toggler (3D): the toggle flaps' rotor, its own body (cad.body.toggler)
   ClawModel claw;
   double field_turn_deg = 0;  // The code's field frame, turned from the official field drawing's (degrees)
   double sensor_height_in = 3;  // 3D: how high the field distance sensors look
@@ -117,6 +117,7 @@ inline bool loadBodyModel(const char* path, BodyModel& b) {
   if (!file) return false;
   b.lift.kind = MechanismModel::WINCH;
   b.arm.kind = MechanismModel::ARM;
+  b.toggler.kind = MechanismModel::ROTOR;
   char line[256];
   int number = 0;
   while (std::fgets(line, sizeof(line), file)) {
@@ -128,6 +129,7 @@ inline bool loadBodyModel(const char* path, BodyModel& b) {
     MechanismModel* m = nullptr;
     if (key.rfind("lift.", 0) == 0) { m = &b.lift; b.has_lift = true; key = key.substr(5); }
     else if (key.rfind("arm.", 0) == 0) { m = &b.arm; b.has_arm = true; key = key.substr(4); }
+    else if (key.rfind("toggler.", 0) == 0) { m = &b.toggler; b.has_toggler = true; key = key.substr(8); }
     bool known = true;
     std::string text = value;
     while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) text.pop_back();

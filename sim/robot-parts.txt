@@ -20,6 +20,24 @@ claw = Claw:1
 joint arm = 174.5 165 291        # the arm's pivot standoff
 joint claw = 174.5 317.5 138.5   # the wrist's pivot screws
 
+# Toggler: on each side a rotor across the top of the intake end - three flaps on a triangle of angles, bolted to a
+# 36T gear - clamped to its 8T sprocket through the center screws and standoff, turning in bearing flats on a U-channel
+# (which stay on the base). The toggle motor's 5.5 W motors turn LS shaft (8); 8T:8T chain up to LS shaft (9), 8T:8T
+# chains up to the rotors: 1:1. Both rotors as one body (the same shaft drives them, flaps in step)
+toggler = Rotating toggler flap stacks:1
+toggler = Toggler hardware - nuts and center standoff:1
+toggler = 3rd override superclean/36T HS Gear, Bronze Round Insert (v2):2
+toggler = 3rd override superclean/8T Sprocket - 6P, Bronze Round Insert:2
+toggler = 3rd override superclean/5 - 1x1 Angle (Regular 2-Wide):1
+toggler = 3rd override superclean/6 - 1x1 Angle (Regular 2-Wide):1
+toggler = 3rd override superclean/3 long 1 plate:1
+toggler = Left rotating toggler assembly:1
+base = Left rotating toggler assembly:1/3 - 2x U-Chan:2
+base = Left rotating toggler assembly:1/elevated 36T - bearing flat on inner 3-wide (1):4
+base = Left rotating toggler assembly:1/elevated 36T - bearing flat on inner 3-wide (1):5
+base = Left rotating toggler assembly:1/8T Sprocket - 6P, Pinion Insert:6
+joint toggler = 174.5 18.36 299.29  # the center screws' axis
+
 # Drive wheels, each with its 48T gear, and their rollers (named wheel_lf.. by where they are on the robot)
 wheel = Right drive and braces:1/2.75 omni assembly (2):1
 wheel = Right drive and braces:1/2.75 omni assembly (3):1

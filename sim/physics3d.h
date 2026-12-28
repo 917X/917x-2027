@@ -72,6 +72,16 @@ double armAngleDeg();
 double armRateDps();
 void addArmTorque(double newton_meters);
 void setArmFriction(double newton_meters);
+// The toggler: the toggle flaps' rotors on their hinge across the intake end (degrees turned since the start, + = their
+// front sweeping down)
+bool hasToggler();
+double togglerAngleDeg();
+double togglerRateDps();
+void addTogglerTorque(double newton_meters);
+void setTogglerFriction(double newton_meters);
+// The field's toggles (SC4): each one's color as it's set now - "red", "blue", "yellow", or "" (not seated, or a robot
+// touching it) - by the wall it's on in the code's field frame: north, east, south, west
+std::vector<std::pair<std::string, std::string>> toggleStates();
 
 // Claw: closing grips a pin between the jaws (taking slow times as long as at full air pressure to shut); tilt turns
 // it against the arm
