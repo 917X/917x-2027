@@ -241,12 +241,20 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
   const speed = { v: 0, w: 0, bv: 0, bw: 0 };
   let prev = null, rate = 0, lastMsgAt = 0;
   function median(a) { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; }
-  function remember(list, v) { list.push(v); if (list.length > 20) list.shift(); }
+  function remember(list, v, keep = 20) { list.push(v); if (list.length > keep) list.shift(); }
   function onState(m) {
     const now = performance.now(), s = m.state;
-    if (window.replay.livePoses && s.poses) window.replay.livePoses(s.poses);
-    if (lastMsgAt) rate += ((1000 / Math.max(1, now - lastMsgAt)) - rate) * 0.05;
+    if (s.poses) {
+      if (frames.length && m.t < frames[frames.length - 1].t) frames.length = 0;   // a reset: a new clock
+      frames.push({ t: m.t, poses: s.poses });
+      if (frames.length > 30) frames.shift();
+    }
+    if (lastMsgAt) {
+      rate += ((1000 / Math.max(1, now - lastMsgAt)) - rate) * 0.05;
+      remember(timing.gaps, now - lastMsgAt, 120);
+    }
     lastMsgAt = now;
+    lastRtf = m.rtf;
     // Speeds from the truth and from what RW thinks: forward along the heading (compass: clockwise from +y)
     if (prev && m.t > prev.t) {
       const dt = m.t - prev.t, k = Math.min(1, dt / 0.1);
@@ -280,7 +288,44 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
     }
     if (!frameQueued) { frameQueued = true; requestAnimationFrame(render); }
   }
-  let frameQueued = false;
+  let frameQueued = false, lastRtf = 1;
+  // Poses are drawn a little behind the newest update, blended between the two updates around that time, so the
+  // robot moves smoothly every display frame however the updates' arrival jitters. The drawn time runs with the
+  // simulated clock (rtf) and is pulled toward the newest update minus the delay
+  const frames = [], timing = { gaps: [], draws: [] };
+  let drawT = null, lastDraw = 0;
+  const DELAY_S = 0.025;
+  function drawPoses(ts) {
+    requestAnimationFrame(drawPoses);
+    if (lastDraw) remember(timing.draws, ts - lastDraw, 120);
+    const dt = lastDraw ? Math.min(0.1, (ts - lastDraw) / 1000) : 0;
+    lastDraw = ts;
+    if (!frames.length || !window.replay.livePoses) return;
+    const newest = frames[frames.length - 1].t, want = newest - DELAY_S;
+    drawT = drawT === null || Math.abs(want - drawT) > 0.25 ? want : drawT + dt * lastRtf + (want - drawT) * Math.min(1, dt * 4);
+    drawT = Math.min(drawT, newest);
+    let i = frames.length - 1;
+    while (i > 0 && frames[i - 1].t > drawT) i--;
+    const b = frames[i], a = frames[Math.max(0, i - 1)];
+    const f = b.t > a.t ? Math.max(0, Math.min(1, (drawT - a.t) / (b.t - a.t))) : 1;
+    window.replay.livePoses(f >= 1 || a === b ? b.poses : blend(a.poses, b.poses, f));
+  }
+  requestAnimationFrame(drawPoses);
+  function blend(pa, pb, f) {
+    const byId = new Map(pa.map(e => [e[0], e]));
+    return pb.map(e => {
+      const p = byId.get(e[0]);
+      if (!p) return e;
+      let dot = p[4] * e[4] + p[5] * e[5] + p[6] * e[6] + p[7] * e[7];
+      const s = dot < 0 ? -1 : 1;   // the short way round
+      const q = [4, 5, 6, 7].map(k => p[k] + (s * e[k] - p[k]) * f), n = Math.hypot(...q) || 1;
+      return [e[0], p[1] + (e[1] - p[1]) * f, p[2] + (e[2] - p[2]) * f, p[3] + (e[3] - p[3]) * f, q[0] / n, q[1] / n, q[2] / n, q[3] / n];
+    });
+  }
+  function stats(list) {
+    const s = list.slice().sort((x, y) => x - y), pick = q => s[Math.min(s.length - 1, Math.floor(q * s.length))];
+    return { mean: s.reduce((a, b) => a + b, 0) / (s.length || 1), p95: pick(0.95), max: s[s.length - 1] };
+  }
   function render() {
     frameQueued = false;
     const m = latest, s = m.state;
@@ -320,12 +365,15 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
       s.imu.map(r => `<span class="k">IMU ${r[0]}</span><span>${fmt(r[1], 1)}°, ${fmt(r[2], 0)}°/s</span>`).join('') +
       s.rotation.map(r => `<span class="k">Rotation ${r[0]}</span><span>${fmt(r[1], 1)}°, ${fmt(r[2], 0)} rpm</span>`).join('') +
       s.distance.map(r => `<span class="k">Distance ${r[0]}</span><span>${r[1] >= 9999 ? 'nothing' : fmt(r[1], 0) + ' mm'}</span>`).join('');
+    const gaps = stats(timing.gaps), draws = stats(timing.draws);
     $('latency').innerHTML =
       `<span class="k">Input echo</span><span>${fmt(median(measured.echo), 0)} ms round trip (page → simulator → page)</span>` +
       `<span class="k">Input → volts</span><span>${fmt(median(measured.volts), 0)} ms (drive motors powered)</span>` +
       `<span class="k">Input → motion</span><span>${fmt(median(measured.motion), 0)} ms (robot moved 0.05 in)</span>` +
-      `<span class="note" style="grid-column:1/-1">Medians of the last 20; motion is measured from a standstill.</span>`;
-    window.driveStats = { rtf: m.rtf, rate, t: m.t, speed: { ...speed }, echo: median(measured.echo), volts: median(measured.volts), motion: median(measured.motion), measured };
+      `<span class="k">Updates</span><span>every ${fmt(gaps.mean, 1)} ms (95% within ${fmt(gaps.p95, 0)}, worst ${fmt(gaps.max, 0)})</span>` +
+      `<span class="k">Drawing</span><span>${fmt(1000 / draws.mean, 0)} fps (95% within ${fmt(draws.p95, 0)} ms, worst ${fmt(draws.max, 0)})</span>` +
+      `<span class="note" style="grid-column:1/-1">Medians of the last 20; motion is measured from a standstill. The robot is drawn ${DELAY_S * 1000} ms behind the newest update, blended between updates.</span>`;
+    window.driveStats = { rtf: m.rtf, rate, t: m.t, speed: { ...speed }, echo: median(measured.echo), volts: median(measured.volts), motion: median(measured.motion), measured, gaps, draws };
     drawMap();
   }
 

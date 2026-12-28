@@ -178,6 +178,9 @@ int main(int argc, char** argv) {
   if (robot.has_body) opt.world.realism = robot.body.realism;
   if (opt.detail >= 0) robot.body.detail = opt.detail;
   if (opt.realism >= 0) opt.world.realism.level = opt.realism;
+  // Driver control starts the way autonomous leaves the robot: the arm homed onto its front stop (the code zeroes
+  // it where it sits), the claw in front
+  if (opt.live && robot.body.has_arm) robot.body.arm.start_angle = 0;
   opt.world.realistic = opt.world.realism.on();
   {
     size_t slash = opt.viewer.find_last_of('/');
