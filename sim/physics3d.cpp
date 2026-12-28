@@ -934,8 +934,11 @@ void buildField() {
     for (int i = 0; i < 4; i++) {
       double h = i * PI / 2;
       double x = std::sin(h) * (half + WALL_T / 2), y = std::cos(h) * (half + WALL_T / 2);
-      addThing("wall", K_WALL, box(half + WALL_T, WALL_T / 2, WALL_H / 2 + 6), x, y, WALL_H / 2, headingQuat(h), false, 0, 0.4,
-               {{"wall", "#c9ced6", 0.35}});
+      // As tall as the real one, and 6 in on under the floor: what's over its top (the robot's claw out on its arm) passes
+      // over it
+      RefConst<Shape> panel = RotatedTranslatedShapeSettings(Vec3(0, 0, float(-3 * IN)), Quat::sIdentity(),
+                                                             box(half + WALL_T, WALL_T / 2, WALL_H / 2 + 3)).Create().Get();
+      addThing("wall", K_WALL, panel, x, y, WALL_H / 2, headingQuat(h), false, 0, 0.4, {{"wall", "#c9ced6", 0.35}});
       w->things.back().pose0[2] = 0;
     }
     // The wall bodies' shape is centered; their drawing mesh starts at the floor
