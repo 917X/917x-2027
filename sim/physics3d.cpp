@@ -12,6 +12,7 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/GroupFilterTable.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -99,7 +100,6 @@ class ObjectPairs final : public ObjectLayerPairFilter {
  public:
   bool ShouldCollide(ObjectLayer a, ObjectLayer b) const override {
     if (isStatic(a) && isStatic(b)) return false;
-    if (a == L_ROBOT && b == L_ROBOT) return false;  // The robot's parts don't collide with each other
     if ((a == L_FINE && b == L_ROBOT) || (a == L_ROBOT && b == L_FINE)) return false;
     if ((a == L_SOLID && b != L_ROBOT) || (b == L_SOLID && a != L_ROBOT)) return false;
     return true;
@@ -108,6 +108,10 @@ class ObjectPairs final : public ObjectLayerPairFilter {
 class NotRobot final : public ObjectLayerFilter {
  public:
   bool ShouldCollide(ObjectLayer layer) const override { return layer != L_ROBOT; }
+};
+class RobotOnly final : public ObjectLayerFilter {
+ public:
+  bool ShouldCollide(ObjectLayer layer) const override { return layer == L_ROBOT; }
 };
 // What a pin or cup can't pass through: the floor, walls, the goals' and loaders' meshes, other pieces
 class PieceBlockers final : public ObjectLayerFilter {
@@ -118,6 +122,15 @@ class PieceBlockers final : public ObjectLayerFilter {
 class RobotBlockers final : public ObjectLayerFilter {
  public:
   bool ShouldCollide(ObjectLayer layer) const override { return layer == L_STATIC || layer == L_SOLID || layer == L_OBJECT; }
+};
+// The robot's parts one of them collides with (their collision groups: buildRobot)
+class RobotParts final : public BodyFilter {
+ public:
+  RobotParts(BodyID self, const CollisionGroup& group) : self(self), group(group) {}
+  bool ShouldCollide(const BodyID& id) const override { return id != self; }
+  bool ShouldCollideLocked(const Body& body) const override { return body.GetCollisionGroup().CanCollide(group); }
+  BodyID self;
+  CollisionGroup group;
 };
 // Every body but these
 class AllBut final : public BodyFilter {
@@ -1447,7 +1460,29 @@ void takenFromLoader(int pin) {
 // ============================================================================
 // ROBOT
 // ============================================================================
-struct BoxSpec { double c[3], h[3], q[4]; double lb = 0; };  // lb: a part of known weight (0: shares the rest by volume)
+// A collision piece of a robot body (robot-frame inches): a box (center c, half sizes h, turned q), or a convex piece of
+// a part (hull: its corners; c the middle of their bounds). lb: a part of known weight (0: shares the rest by volume)
+struct BoxSpec {
+  double c[3] = {0, 0, 0}, h[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1};
+  std::vector<Vec3> hull;
+  double lb = 0;
+};
+
+// The piece as a Jolt shape (meters)
+Ref<ConvexShape> pieceShape(const BoxSpec& b) {
+  if (b.hull.empty()) {
+    float r = std::min(float(std::min({b.h[0], b.h[1], b.h[2]}) * IN * 0.5), 0.001f);  // As box()
+    return new BoxShape(Vec3(float(b.h[0] * IN), float(b.h[1] * IN), float(b.h[2] * IN)), r);
+  }
+  Array<Vec3> corners;
+  for (Vec3 p : b.hull) corners.push_back(p * float(IN));
+  ShapeSettings::ShapeResult result = ConvexHullShapeSettings(corners, 0.001f).Create();
+  if (result.HasError()) { std::fprintf(stderr, "robot shape: %s\n", result.GetError().c_str()); std::exit(2); }
+  return static_cast<ConvexShape*>(result.Get().GetPtr());
+}
+double pieceVolume(const BoxSpec& b) {
+  return b.hull.empty() ? 8 * b.h[0] * b.h[1] * b.h[2] : pieceShape(b)->GetVolume() / (IN * IN * IN);
+}
 
 bool readShapes(const std::string& path, std::map<std::string, std::vector<BoxSpec>>& boxes, std::map<std::string, Vec>& origins) {
   std::ifstream in(path);
@@ -1470,6 +1505,21 @@ bool readShapes(const std::string& path, std::map<std::string, std::vector<BoxSp
       BoxSpec b;
       s >> body >> b.c[0] >> b.c[1] >> b.c[2] >> b.h[0] >> b.h[1] >> b.h[2] >> b.q[0] >> b.q[1] >> b.q[2] >> b.q[3];
       boxes[body].push_back(b);
+    } else if (word == "hull") {
+      std::string body;
+      int n = 0;
+      BoxSpec b;
+      s >> body >> n;
+      Vec3 lo = Vec3::sReplicate(1e9f), hi = Vec3::sReplicate(-1e9f);
+      for (int k = 0; k < n; k++) {
+        double x, y, z;
+        s >> x >> y >> z;
+        b.hull.push_back(Vec3(float(x), float(y), float(z)));
+        lo = Vec3::sMin(lo, b.hull.back());
+        hi = Vec3::sMax(hi, b.hull.back());
+      }
+      for (int k = 0; k < 3; k++) b.c[k] = (lo[k] + hi[k]) / 2;
+      boxes[body].push_back(b);
     }
   }
   return true;
@@ -1486,16 +1536,18 @@ void defaultShapes(std::map<std::string, std::vector<BoxSpec>>& boxes, std::map<
   origins["claw"] = {0, 5.5, 7.7};
 }
 
-// The boxes as one shape: known parts at their weight, the rest at density (kg/m3) - so its mass is where it really is
+// The pieces as one shape: known parts at their weight, the rest at density (kg/m3) - so its mass is where it really is
 RefConst<Shape> compoundOf(const std::vector<BoxSpec>& list, double density) {
   StaticCompoundShapeSettings compound;
   for (const BoxSpec& b : list) {
-    float r = std::min(float(std::min({b.h[0], b.h[1], b.h[2]}) * IN * 0.5), 0.001f);  // As box()
-    Ref<BoxShape> part = new BoxShape(Vec3(float(b.h[0] * IN), float(b.h[1] * IN), float(b.h[2] * IN)), r);
-    double m3 = 8 * b.h[0] * b.h[1] * b.h[2] * IN * IN * IN;
+    Ref<ConvexShape> part = pieceShape(b);
+    double m3 = part->GetVolume();
     part->SetDensity(float(b.lb > 0 ? b.lb * 0.4536 / m3 : density));
-    compound.AddShape(Vec3(float(b.c[0] * IN), float(b.c[1] * IN), float(b.c[2] * IN)), Quat(float(b.q[0]), float(b.q[1]), float(b.q[2]), float(b.q[3])).Normalized(),
-                      part);
+    if (b.hull.empty())
+      compound.AddShape(Vec3(float(b.c[0] * IN), float(b.c[1] * IN), float(b.c[2] * IN)),
+                        Quat(float(b.q[0]), float(b.q[1]), float(b.q[2]), float(b.q[3])).Normalized(), part);
+    else
+      compound.AddShape(Vec3::sZero(), Quat::sIdentity(), part);  // Its corners are where they are on the robot
   }
   ShapeSettings::ShapeResult result = compound.Create();
   if (result.HasError()) { std::fprintf(stderr, "robot shape: %s\n", result.GetError().c_str()); std::exit(2); }
@@ -1528,6 +1580,16 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     double lowest = floor + b.ground_clearance_in;
     std::vector<BoxSpec> kept;
     for (BoxSpec box : chassis) {
+      if (!box.hull.empty()) {
+        // A convex piece: its corners under the clearance cut up to it
+        double bottom = 1e9, top = -1e9;
+        for (Vec3 p : box.hull) bottom = std::min(bottom, double(p.GetZ())), top = std::max(top, double(p.GetZ()));
+        if (top < lowest + 0.05) continue;
+        if (bottom < lowest)
+          for (Vec3& p : box.hull) p.SetZ(std::max(p.GetZ(), float(lowest)));
+        kept.push_back(box);
+        continue;
+      }
       Quat q = Quat(float(box.q[0]), float(box.q[1]), float(box.q[2]), float(box.q[3])).Normalized();
       Vec3 axes[3] = {q * Vec3::sAxisX(), q * Vec3::sAxisY(), q * Vec3::sAxisZ()};
       double reach = 0;
@@ -1564,9 +1626,9 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     for (BoxSpec& box : boxes[name]) {
       double h[3] = {box.h[0], box.h[1], box.h[2]};
       std::sort(h, h + 3);
-      if (std::fabs(h[0] - 0.65) < 0.1 && std::fabs(h[1] - 1.13) < 0.12 && std::fabs(h[2] - 1.41) < 0.12) box.lb = 0.342;
+      if (box.hull.empty() && std::fabs(h[0] - 0.65) < 0.1 && std::fabs(h[1] - 1.13) < 0.12 && std::fabs(h[2] - 1.41) < 0.12) box.lb = 0.342;
       if (box.lb > 0) known[name] += box.lb * LB;
-      else volume[name] += 8 * box.h[0] * box.h[1] * box.h[2];
+      else volume[name] += pieceVolume(box);
     }
     total += volume[name];
     known_total += known[name];

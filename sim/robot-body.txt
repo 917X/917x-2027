@@ -91,7 +91,10 @@ lift.time_constant_s = 0.08      # flat model only
 # (y +0.50, z 12.94). The front stop has the arm ~61 degrees down over the intake (the user: 20 degrees under where the
 # CAD's rigid claw would reach the intake's sheet, cad-measurements.md 5): the CAD's pose 286 degrees on. Back from the
 # CAD's pose, 18.5 degrees on, the claw reaches the back sheet (the CAD's sweep). PIVOT_MAX_ANGLE (800 motor degrees,
-# 266.7) stops short of the CAD's pose
+# 266.7) stops short of the CAD's pose. The robot's parts collide with each other (the CAD's shapes): with the lift down
+# the claw's jaws reach the intake's side plates and rollers 9 deg above the front stop with the claw flat, 26-33 deg
+# above with its jaws down - so there the arm rests on its claw, not the stop. It reaches the stop with the lift 1.5 in
+# up (claw flat) or 10 in up (jaws down)
 arm.motors = 11 15
 arm.motor_watts = 5.5
 arm.ratio = 3.0              # motor degrees per arm degree: 12T:36T

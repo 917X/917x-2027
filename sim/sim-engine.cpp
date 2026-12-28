@@ -1337,6 +1337,13 @@ void setup(const RobotSetup& robot_setup, const WorldSetup& world_setup, const B
       std::exit(1);
     }
     world3d = true;
+    // The arm starts where the 3D world put it (its claw may rest on the robot above the front stop): its motors read 0
+    // there, like at power-on
+    for (Mech& k : mechs) {
+      if (k.model.kind != MechanismModel::ARM || !p3::hasArm()) continue;
+      k.pos = k.start = p3::armAngleDeg() * k.model.ratio;
+      for (int32_t p : k.ports) motors()[p].raw_deg = motors()[p].zero_deg = k.pos;
+    }
     if (p3::hasWheels()) {
       // The wheels grip the tiles as hard as the drive model's best launch (traction_accel of the robot's weight)
       p3::setTireGrip(drive_model.traction_accel / 386.09, tileGrip);

@@ -5,11 +5,16 @@ the node names robot-body.txt's cad.body.* settings use, and a node for each par
 (drive wheels, their rollers, claw jaws, pneumatic cylinders). import-cad.py then makes the collision shapes from it,
 and the replay draws it.
 
-Needs OCP, numpy and fast-simplification (not part of the simulator's build):
-    uv venv -p 3.12 /tmp/occ && VIRTUAL_ENV=/tmp/occ uv pip install cadquery-ocp numpy fast-simplification
+Needs OCP, numpy, fast-simplification, scipy and vhacdx (not part of the simulator's build):
+    uv venv -p 3.12 /tmp/occ && VIRTUAL_ENV=/tmp/occ uv pip install cadquery-ocp numpy fast-simplification scipy vhacdx
     /tmp/occ/bin/python sim/import-robot.py ROBOT.step [--parts sim/robot-parts.txt] [--out sim/robot.glb]
                                             [--deflection 1.5] [--angle 0.6] [--keep 0.12] [--min-part 0.12]
-                                            [--cache /tmp/robot-raw.glb]
+                                            [--collide-part 0.5] [--cache /tmp/robot-raw.glb]
+
+Each part's mesh over --collide-part inches also gets its collision shape, for import-cad.py: the mesh's extras.hulls,
+convex pieces (V-HACD's decomposition, pieces that fill out together merged) in the mesh's own frame, and
+extras.hullVolume, theirs together (CAD units^3). A channel's three walls, a jaw's fingers, the intake's two side plates
+are each their own pieces: nothing collides with the air inside a channel or between plates.
 
 robot-parts.txt ("#" starts a comment). <part> is a part's name in the assembly ("Claw:1"), or the end of its path
 through the assembly ("Arm claw and differential updates:1/Bearing Flat:2") when the name isn't unique. A part goes to
@@ -44,6 +49,7 @@ inches are left out of the drawing. --cache keeps the cut STEP (it takes minutes
 import argparse
 import json
 import math
+import multiprocessing
 import os
 import re
 import shutil
@@ -221,14 +227,74 @@ def simplify(pos, tris, keep):
     import fast_simplification
     if len(tris) <= 300 or keep >= 1:
         return pos, tris
-    key = np.round(pos / 1e-5).astype(np.int64)  # 10 micrometers
-    _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)
-    points, t = pos[first], inverse.reshape(-1)[tris]
-    t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
+    points, t = weld(pos, tris)
     target = max(300, int(len(t) * keep))
     if target < len(t):
         points, t = fast_simplification.simplify(points.astype(np.float64), t.astype(np.int32), target_count=target)
     return points.astype(np.float32), t
+
+
+def weld(pos, tris):
+    """The part's faces joined where they share corners (OCCT writes each CAD face with its own vertices)."""
+    key = np.round(pos / 1e-5).astype(np.int64)  # 10 micrometers
+    _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    t = inverse.reshape(-1)[tris]
+    return pos[first].astype(np.float64), t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
+
+
+SHEET_IN = 0.0625  # A part the CAD has as a bare surface (no thickness): a 1/16 in sheet, the robot's polycarbonate
+SLIVER_IN = 0.03   # A piece thinner than this (a sliver of a part's edge) gets SHEET_IN thicker: the physics needs an inside
+HULL_CORNERS = 32  # Corners a piece keeps at most
+MERGE_SLACK = 0.15  # Two pieces whose hull together is at most this much bigger than they are become one
+
+
+def convex_pieces(job):
+    """A part's mesh (CAD meters) as convex pieces: V-HACD's decomposition into 8 (each shrunk onto the part's
+    surface; one thinner than SLIVER_IN - a surface the CAD gives no thickness, a sliver - made SHEET_IN thicker),
+    then any two whose hull together is at most MERGE_SLACK bigger merged (a channel's wall split at its holes is one
+    piece again; its walls stay apart), each cut down to its HULL_CORNERS most spread-out corners.
+    -> (pieces as flat corner lists (meters), their volume)"""
+    from scipy.spatial import ConvexHull
+    from vhacdx import compute_vhacd
+    pos, tris = job
+    inch = 1 / 0.0254
+    faces = np.column_stack((np.full(len(tris), 3), tris)).ravel().astype(np.uint32)
+    hulls = []  # (corners, volume), inches
+    for points, _ in compute_vhacd(pos * inch, faces, maxConvexHulls=8, resolution=400000,
+                                   minimumVolumePercentErrorAllowed=0.5, maxNumVerticesPerCH=24, asyncACD=False):
+        middle = points.mean(0)
+        thin = np.linalg.svd(points - middle, full_matrices=False)[2][-1]
+        if np.ptp((points - middle) @ thin) < SLIVER_IN:
+            points = np.concatenate([points + thin * SHEET_IN / 2, points - thin * SHEET_IN / 2])
+        hull = ConvexHull(points)
+        hulls.append((points[hull.vertices], hull.volume))
+    while len(hulls) > 1:
+        best = None
+        for i in range(len(hulls)):
+            for j in range(i + 1, len(hulls)):
+                both = np.concatenate([hulls[i][0], hulls[j][0]])
+                hull = ConvexHull(both)
+                grew = hull.volume / (hulls[i][1] + hulls[j][1]) - 1
+                if grew <= MERGE_SLACK and (best is None or grew < best[0]):
+                    best = (grew, i, j, (both[hull.vertices], hull.volume))
+        if best is None:
+            break
+        _, i, j, merged = best
+        hulls = [h for k, h in enumerate(hulls) if k not in (i, j)] + [merged]
+    pieces, volume = [], 0.0
+    for corners, v in hulls:
+        if len(corners) > HULL_CORNERS:
+            # The most spread-out corners: from the one farthest out, each next the farthest from those taken
+            taken = [int(np.argmax(((corners - corners.mean(0)) ** 2).sum(1)))]
+            gap = ((corners - corners[taken[0]]) ** 2).sum(1)
+            while len(taken) < HULL_CORNERS:
+                taken.append(int(np.argmax(gap)))
+                gap = np.minimum(gap, ((corners - corners[taken[-1]]) ** 2).sum(1))
+            corners = corners[taken]
+            v = ConvexHull(corners).volume
+        pieces.append([round(float(c) / inch, 5) for c in corners.reshape(-1)])
+        volume += v / inch ** 3
+    return pieces, volume
 
 
 def robot_axes():
@@ -333,6 +399,7 @@ def main():
     ap.add_argument("--angle", type=float, default=0.6)
     ap.add_argument("--keep", type=float, default=0.12)
     ap.add_argument("--min-part", type=float, default=0.12)
+    ap.add_argument("--collide-part", type=float, default=0.5)
     ap.add_argument("--cache")
     args = ap.parse_args()
     cfg = read_parts(args.parts)
@@ -502,6 +569,20 @@ def main():
             materials[key] = len(out["materials"]) - 1
         return materials[key]
 
+    # Collision pieces for each part's mesh over --collide-part (not the omni rollers: the simulator makes its own)
+    def joined_mesh(index):
+        pos, tris, base = [], [], 0
+        for p in gltf["meshes"][index]["primitives"]:
+            pos.append(np.asarray(accessor(gltf, binary, p["attributes"]["POSITION"]), dtype=np.float64))
+            tris.append(np.asarray(accessor(gltf, binary, p["indices"]), dtype=np.int64).reshape(-1, 3) + base)
+            base += len(pos[-1])
+        return weld(np.concatenate(pos), np.concatenate(tris))
+
+    collide = sorted({m for m, world, path, owner, roller in instances
+                      if not roller and size_of(m, world) >= args.collide_part * 0.0254})
+    print(f"Collision pieces for {len(collide)} part meshes...", flush=True)
+    with multiprocessing.Pool() as pool:
+        hulls = dict(zip(collide, pool.map(convex_pieces, [joined_mesh(m) for m in collide], chunksize=1)))
     triangles = {}
 
     def mesh(index, keep, finish):
@@ -529,6 +610,8 @@ def main():
             prims.append({"attributes": {"POSITION": len(out["accessors"]) - 2}, "indices": len(out["accessors"]) - 1,
                           "material": material(mat, finish)})
         out["meshes"].append({"primitives": prims})
+        if index in hulls:
+            out["meshes"][-1]["extras"] = {"hulls": hulls[index][0], "hullVolume": hulls[index][1]}
         meshes[index, keep, finish] = (len(out["meshes"]) - 1, count)
         return meshes[index, keep, finish]
 
@@ -572,6 +655,9 @@ def main():
                                  "componentType": 5125})
         out["meshes"].append({"primitives": [{"attributes": {"POSITION": len(out["accessors"]) - 2},
                                               "indices": len(out["accessors"]) - 1, "material": material(None, a["finish"])}]})
+        if a["kind"] == "plate":
+            pieces, volume = convex_pieces(weld(pos.astype(np.float64), tris.astype(np.int64)))
+            out["meshes"][-1]["extras"] = {"hulls": pieces, "hullVolume": volume}
         out["nodes"].append({"name": f"{name} (from the photos)", "mesh": len(out["meshes"]) - 1})
         if a["kind"] == "sleeve":
             out["nodes"][-1]["extras"] = {"kind": "sleeve"}  # soft: import-cad.py leaves it out of the collision shapes

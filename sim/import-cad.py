@@ -13,11 +13,13 @@ Reads the cad.* settings in sim/robot-body.txt:
   toggler.flap_extend_in   the toggler's flaps (parts named "...flap..." in its body) this much longer at their
                 outer ends, away from its hinge (the robot's x through its origin), or shorter if negative; the
                 viewer draws them so too
-Each part becomes one box (its mesh's bounding box, turned with the part). Writes, in robot-frame inches
-(x = right, y = forward, z = up, origin = robot center on the floor):
+Each part collides as its convex pieces (import-robot.py's extras.hulls on its mesh: a channel's walls, a jaw's fingers),
+or as one box (its mesh's bounding box, turned with the part) where that's as tight - the pieces fill BOX_FIT of it -
+or it has no pieces. Writes, in robot-frame inches (x = right, y = forward, z = up, origin = robot center on the floor):
   cad_to_robot m0 .. m15     column-major 4x4, CAD units -> robot inches
   origin <body> x y z        where each listed body's CAD node sits (joint points)
   box <body> cx cy cz hx hy hz qx qy qz qw
+  hull <body> n x1 y1 z1 .. xn yn zn   a convex piece: its corners
 Run it again whenever the CAD or the cad.* settings change (run-sim.sh does when the .glb is newer).
 """
 import json
@@ -28,6 +30,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INCH = 0.0254
+BOX_FIT = 0.8  # A part whose convex pieces fill this much of its box collides as the box
 
 
 def read_settings(path):
@@ -139,6 +142,7 @@ def main():
     out = [f"# Made by import-cad.py from {settings['cad.file']} - don't edit, rerun it",
            "cad_to_robot " + " ".join(f"{v:.6g}" for v in cad_to_robot)]
     counts = {}
+    hulls = {}  # body -> convex pieces
     skipped = 0
     identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
@@ -160,7 +164,8 @@ def main():
         if "mesh" in n:
             lo = [1e9] * 3
             hi = [-1e9] * 3
-            for prim in gltf["meshes"][n["mesh"]]["primitives"]:
+            mesh = gltf["meshes"][n["mesh"]]
+            for prim in mesh["primitives"]:
                 acc = gltf["accessors"][prim["attributes"]["POSITION"]]
                 for k in range(3):
                     lo[k] = min(lo[k], acc["min"][k])
@@ -178,16 +183,34 @@ def main():
                 q = quat_from_columns(*units)
                 norm = math.sqrt(sum(v * v for v in q))
                 q = [v / norm for v in q]
+                stretch = None
                 if body == "toggler" and flap_extend and "flap" in name.rsplit("/", 1)[-1].lower():
-                    # Longer (or shorter) along its length, at the end away from the hinge
+                    # Longer (or shorter) along its length, at the end away from the hinge: as the viewer draws it, the
+                    # half of it past its middle moves out
                     k = max(range(3), key=lambda i: half[i])
                     o = origins[body]
                     out_dir = 1 if units[k][1] * (center[1] - o[1]) + units[k][2] * (center[2] - o[2]) > 0 else -1
+                    stretch = ([v * out_dir for v in units[k]], list(center))
                     half[k] += flap_extend / 2
                     center = [center[i] + units[k][i] * out_dir * flap_extend / 2 for i in range(3)]
-                h = [max(v, 0.02) for v in half]
-                out.append(f"box {body} {center[0]:.4f} {center[1]:.4f} {center[2]:.4f} {h[0]:.4f} {h[1]:.4f} {h[2]:.4f} "
-                           f"{q[0]:.5f} {q[1]:.5f} {q[2]:.5f} {q[3]:.5f}")
+                pieces = mesh.get("extras", {}).get("hulls", [])
+                hull_volume = mesh.get("extras", {}).get("hullVolume", 0) * lengths[0] * lengths[1] * lengths[2]
+                if pieces and hull_volume < BOX_FIT * 8 * half[0] * half[1] * half[2]:
+                    for flat in pieces:
+                        corners = []
+                        for i in range(0, len(flat), 3):
+                            p = transform(robot, flat[i:i + 3])
+                            if stretch:
+                                out_dir, middle = stretch
+                                if sum(out_dir[j] * (p[j] - middle[j]) for j in range(3)) > 0:
+                                    p = [p[j] + out_dir[j] * flap_extend for j in range(3)]
+                            corners.append(f"{p[0]:.4f} {p[1]:.4f} {p[2]:.4f}")
+                        out.append(f"hull {body} {len(corners)} " + " ".join(corners))
+                        hulls[body] = hulls.get(body, 0) + 1
+                else:
+                    h = [max(v, 0.02) for v in half]
+                    out.append(f"box {body} {center[0]:.4f} {center[1]:.4f} {center[2]:.4f} {h[0]:.4f} {h[1]:.4f} {h[2]:.4f} "
+                               f"{q[0]:.5f} {q[1]:.5f} {q[2]:.5f} {q[3]:.5f}")
                 counts[body] = counts.get(body, 0) + 1
             else:
                 skipped += 1
@@ -200,8 +223,8 @@ def main():
     shapes_path = os.path.join(HERE, "robot-shapes.txt")
     with open(shapes_path, "w") as f:
         f.write("\n".join(out) + "\n")
-    summary = ", ".join(f"{body} {n}" for body, n in sorted(counts.items()))
-    print(f"import-cad: {settings['cad.file']} -> robot-shapes.txt: {summary} boxes ({skipped} small parts skipped)")
+    summary = ", ".join(f"{body} {n} ({hulls.get(body, 0)} convex pieces)" for body, n in sorted(counts.items()))
+    print(f"import-cad: {settings['cad.file']} -> robot-shapes.txt: parts {summary} ({skipped} small parts skipped)")
 
 
 if __name__ == "__main__":
