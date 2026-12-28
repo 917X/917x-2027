@@ -4,7 +4,16 @@
 
 width_in = 13.75  # side to side (the CAD's drive)
 length_in = 14.2  # front to back
-mass_lb = 12.5
+mass_lb = 14.2    # the CAD's parts at their materials (11.0 lb) + what the CAD lacks: battery, air tank, the 11 W middle
+                  # drive motors, sensors, cables (cad-measurements.md 2; 13.5-14.8 - weigh it)
+# Each body's weight (lb, or rest: what's left) and center of mass (in, robot frame at the CAD's pose, lift down), and
+# its turning inertia (kg m2): the CAD's parts at their materials (cad-measurements.md 2). The whole robot: 6.44 kg,
+# center of mass 0.5 in toward the intake, 4.2 in up, turning inertia 0.092 kg m2
+mass.chassis = rest -0.26 0.95 3.55 0.066  # base and what the CAD lacks, less the wheels and pods
+mass.mid = 0.28 0.00 -0.37 10.69           # the lift's two middle stages
+mass.carriage = 0.78 0.00 0.51 11.18       # the inner stages, with the arm's two 5.5 W motors and pinions
+mass.arm = 0.50 0.02 -2.05 10.55           # L-channel arms, braces, the 36T gears, the claw's tilt cylinders
+mass.claw = 0.29 0.06 -6.47 6.83           # jaws, jaw cylinder, cross-channel, distance sensor
 
 # The code's field frame is the official field drawing turned -90 degrees: the red loaders are at y = -66.5
 field_turn_deg = -90
@@ -30,33 +39,38 @@ cad.min_part_in = 0.75             # smaller parts (screws, nuts) don't collide
 detail = 1
 # Drive wheels (detail 1+): x y z (robot frame, in: x right, y forward, z up), diameter, width, side, rollers.
 # Four 2.75 in omnis (the CAD's wheels), 36T motor gear : 48T wheel gear (rw-config.cpp)
-drive.wheel = -5.43  4.75 1.375 2.75 0.78 left 18
-drive.wheel = -5.43 -4.75 1.375 2.75 0.78 left 18
-drive.wheel =  5.43  4.75 1.375 2.75 0.78 right 18
-drive.wheel =  5.43 -4.75 1.375 2.75 0.78 right 18
-drive.ratio = 1.3333         # motor turns per wheel turn (48/36)
-drive.wheel_lb = 0.25        # GUESS: each wheel with its gear and axle
-drive.gear_efficiency = 0.95     # GUESS: spur gear train (36T motor gears, 36T idlers, 48T wheel gears), ~98% a mesh
-drive.rolling_resistance = 0.02  # GUESS: rubber rollers on foam tiles
+# (the CAD: two rows of 9 rollers 10.6 mm across, 0.98 in from row to row; track 10.84 in, wheelbase 9.50 in)
+drive.wheel = -5.42  4.75 1.375 2.75 0.98 left 18
+drive.wheel = -5.42 -4.75 1.375 2.75 0.98 left 18
+drive.wheel =  5.42  4.75 1.375 2.75 0.98 right 18
+drive.wheel =  5.42 -4.75 1.375 2.75 0.98 right 18
+drive.ratio = 1.3333         # motor turns per wheel turn (48/36: every 36T in the train turns at motor speed)
+drive.wheel_lb = 0.18        # the CAD's omni assembly: hubs, 18 rollers, 48T gear, axle screws (83 g)
+drive.gear_efficiency = 0.94     # ~3 plastic spur meshes from a motor to its wheel (the CAD's train), 0.98 each
+drive.rolling_resistance = 0.02  # the coast-down logs: the dry part leaves <= 0.02 for the tires (cad-measurements.md 4)
 drive.bearing_drag = 0.016       # ESTIMATE: steel square shafts in plastic bearings (mu 0.25 x 2.2 mm / 34.9 mm wheel radius)
 # What that makes (detail 1+; the V5 motor model is sim-engine.cpp's v5Torque, from VEX's published numbers):
 #   6 blue (600 rpm) motors, 3 a side (rw-config.cpp), 36T:48T -> wheels 450 rpm -> 2.75 in x pi x 7.5 rev/s = 64.8 in/s.
-#   The motor firmware holds 600 rpm up to 35% of stall torque (0.12 Nm a motor), far over the cruising drag (motors'
-#   breakaway 3% of stall: 6 x 0.0105 Nm x 48/36 / 0.95 / 1.375 in = 2.5 N; bearings and rolling: 0.036 x 55.6 N =
-#   2.0 N) -> top speed 64.8 in/s, less ~1% tire slip.
-#   Coasting (or braking) the motors are back-driven against their losses (sim-engine.cpp MOTOR_DRAG_*): 5.7% of stall
-#   at full speed -> 4.7 N, + 2.0 N -> a coast from 64.8 in/s slows at ~45 in/s2 at first
-#   Launch: 6 x 0.35 Nm x 48/36 x 0.95 / 1.375 in = 76 N on 5.67 kg = 528 in/s2 (1.37 g) at the current limit - more
-#   than the tires hold (0.91 g = 350 in/s2), so they set it, up to 52 in/s where the motors' curve falls under 0.91 g;
-#   still 0.48 g at 99% speed -> 0 to 64.8 in/s in ~0.2 s.
-#   Turning in place at 10 V: the firmware's cap 500 rpm -> 54 in/s at the wheels, 5.43 in from the middle ->
-#   9.9 rad/s = 570 deg/s, less the rollers' scrub.
-drive.roller_drag = 0.1      # GUESS: an omni rolling sideways - its rollers' drag as a fraction of the weight on it
-drive.clearance_in = 0.25    # GUESS: chassis over the floor (the CAD's collision boxes are cut off here)
+#   The motor firmware holds 600 rpm up to 35% of stall torque (0.12 Nm a motor). The drag: motors' breakaway 1.2% of
+#   stall (6 x 0.0042 Nm x 48/36 / 0.94 / 1.375 in = 1.0 N), bearings and rolling (0.036 x 63 N = 2.3 N), and the
+#   train's drag with speed (sim-engine.cpp DRIVE_DRAG, from the driver logs' coast-downs: 3.0/s x speed x 6.44 kg =
+#   31 N at 64.8 in/s) - over the 35%, so the motors fall back down their curve -> top speed ~61.5 in/s.
+#   Coasting from full speed it slows at 20 + 3.0/s x speed = ~200 in/s2 at first, and stops in ~0.75 s over ~16 in.
+#   Launch: 6 x 0.35 Nm x 48/36 x 0.94 / 1.375 in = 75 N on 6.44 kg = 460 in/s2 (1.2 g) at the current limit - more
+#   than the tires hold (0.91 g = 350 in/s2), so they set it, up to ~48 in/s where the motors' curve falls under 0.91 g
+#   -> 90% of its ~60.5 in/s top speed in ~0.28 s.
+#   Turning in place at 12 V: the firmware's cap 600 rpm -> 64.8 in/s at the wheels, 5.42 in from the middle ->
+#   11.9 rad/s = 685 deg/s, less the train's drag and the rollers' scrub: ~510 deg/s 0.45 s in (the logs: ~510).
+drive.roller_drag = 0.4      # an omni rolling sideways: its rollers' drag, of the weight on it. Fitted to the driver logs'
+                             # full-power turns in place (~510 deg/s 0.45 s in: 513) and one-side arcs (57-70 deg in
+                             # 0.35-0.5 s: 47-84) - 0.3-0.5 fit them (CadMeasure: 0.2-0.9). From first principles it'd be less - the CAD's
+                             # 10.6 mm rollers on 2 mm pins ~0.05, rubber on foam ~0.05 - so the rest is scrub nobody's
+                             # measured on its own
+drive.clearance_in = 0.06    # the CAD's lowest structure: the bottom cross C-channel, 1.6 mm over the floor
 # Tracking wheel pods (positions and sizes from rw-config.cpp; the CAD has no trackers)
 pod.spring_lbf = 1.5         # GUESS: how hard the rubber band holds the wheel down
 pod.arm_in = 2.0             # GUESS: hinge to axle
-pod.lb = 0.08                # GUESS: pod and wheel
+pod.lb = 0.2                 # ESTIMATE: 2 in omni, rotation sensor and bracket (cad-measurements.md 2: 180 g the pair)
 
 # Lift: string winch, liftMotors {18, -2} (11 W, 200 rpm), liftRotation 17.
 # From 60 runs of logs (Nov 28-30): 2.56 sensor degrees per motor degree.
@@ -64,37 +78,39 @@ lift.motors = 18 2
 lift.motor_watts = 11
 lift.sensor = 17
 lift.sensor_per_motor = 2.56
-lift.in_per_sensor_deg = 0.0075  # GUESS: the CAD's 0.87 in spool, with the sensor on the spool
+lift.in_per_sensor_deg = 0.0058  # the CAD's cascade rises ~25.0 in over the logs' top (4320 sensor degrees)
 lift.friction = 0.03             # GUESS
 lift.slack_deg = 60              # GUESS: motor degrees of loose string at the bottom before it winds the other way
-lift.top_deg = 1500              # GUESS: top of travel (motor degrees, ~29 in; back L6 is 3345 sensor degrees)
+lift.top_deg = 1690              # top of travel: the logs' raw-up runs stall at 4304-4336 sensor degrees / 2.56
 lift.load = 0.12                 # flat model only (the 3D world weighs the carriage)
 lift.time_constant_s = 0.08      # flat model only
 
-# Arm: pivotMotors {11, -15} (5.5 W). Angles in arm degrees from the front stop, where homing zeroes it; + swings the
-# claw up over the intake end and over the top to the back. 0.267 arm degrees per motor degree, from the logs.
-# The CAD has the arm 45 degrees down toward the back, the wrist 6 in behind and 6 in under its pivot. The front stop
-# is that pose mirrored over the intake: the claw low, 6.5 in ahead of the center (ARM_UP, 85 degrees from there,
-# raises the claw 11.5 in, as skills_v2.cpp has it). The back stop, 187 degrees on, has it behind and ~18 in up.
+# Arm: pivotMotors {11, -15} (5.5 W), 12T pinions on the arm's 36T gears (the CAD). Angles in arm degrees from the
+# front stop, where the program starts it and homing zeroes it (lift.hpp); + swings the claw up over the intake end and
+# over the top to the back. The CAD has the arm 45 degrees down toward the back, its wrist 8.48 in from the pivot
+# (y +0.50, z 12.94). The CAD's sweep (cad-measurements.md 5): from that pose the arm swings free over the top for 266
+# degrees, to the jaws on the intake end's sheet - the front stop, the claw low over the intake (= PIVOT_MAX_ANGLE 800
+# motor degrees / 3); back from the CAD's pose, the claw's cross-channel reaches the back sheet 18.5 degrees on
 arm.motors = 11 15
 arm.motor_watts = 5.5
-arm.ratio = 3.75             # motor degrees per arm degree
-arm.back_stop = 187          # GUESS: ~700 motor degrees from the front stop
-arm.start_angle = 187        # the arm starts on the back stop
-arm.cad_angle = -90          # the CAD's pose: 90 degrees under the front stop (past its end - not a pose it reaches)
+arm.ratio = 3.0              # motor degrees per arm degree: 12T:36T
+arm.back_stop = 284.5        # the claw on the back sheet (the CAD's sweep)
+arm.start_angle = 0          # on the front stop: "0 is where the arm is when the program starts" (lift.hpp)
+arm.cad_angle = 266          # the CAD's pose
 arm.friction = 0.04          # GUESS
 arm.level_angle = 0          # flat model only
 arm.load = 0.15              # flat model only
 arm.time_constant_s = 0.05   # flat model only
 
 # Claw (3D): pistons and sensor, positions in the robot frame at the CAD's pose (inches: x right, y forward, z up). The
-# claw stays level wherever the arm is, turned claw.yaw from the CAD's facing
-claw.yaw = 180               # the jaws open outward at the front stop, past the intake (the CAD's facing would have them
-                             # toward the middle there: the CAD shows the claw behind the robot, jaws open backward)
+# claw is pinned to the arm's end and turns with it, turned against it only by its two tilt cylinders (25 mm stroke,
+# on a 13.1 mm lever): where the CAD has them (extended) its jaws point straight down at the front stop
 claw.grip_port = G           # clawPiston: on = open
 claw.open_value = 1
-claw.tilt_port = H           # clawPivotPiston
-claw.tilt_deg = 20           # GUESS
+claw.tilt_port = H           # clawPivotPiston: on retracts the cylinders (it's on from the start, the claw level and
+                             # open outward at the front stop - the B matchload; off, the UP matchload, from above)
+claw.tilt_deg = 86           # how far on turns the claw nose-down against the arm: 17.8 mm of the stroke (the CAD;
+                             # past ~21 mm it would pass dead centre, so something stops it near there)
 claw.sensor = 12             # clawDistance
 claw.preload = 1             # the match preload starts in the jaws
 claw.grip_box = -1.0 1.0 -9.8 -6.0 5.0 8.0  # between the jaws (from the CAD)

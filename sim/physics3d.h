@@ -1,5 +1,5 @@
 // The 3D world (Jolt Physics): the Override field and its game objects, and the robot as connected rigid bodies -
-// chassis, lift carriage on a slider, arm on a hinge, claw on a hinge that keeps it level, gripping real pins.
+// chassis, lift carriage on a slider, arm on a hinge, claw on the arm's end turned by its tilt cylinders, gripping real pins.
 // The engine (sim-engine.cpp) keeps the motors, drive tires and sensors; this file owns bodies, contacts and queries.
 // Units at this interface: inches, seconds, radians (headings clockwise from +y, like the rest of the simulator),
 // newtons. Robot-frame points: x = right, y = forward, z = up, origin = robot center on the floor.

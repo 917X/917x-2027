@@ -18,6 +18,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/GearConstraint.h>
@@ -1291,12 +1292,49 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
   double wheel_kg = b.wheel_lb * LB, pod_kg = b.pod_lb * LB;
   w->robot_mass = b.mass_lb * LB;
   double bodies_mass = w->robot_mass - (wheeled ? b.wheels.size() * wheel_kg + w->options.pods.size() * pod_kg : 0);
+  // The body model's weights (mass.*: the CAD's parts at their materials) where it has them; the rest of the robot's
+  // weight shared by volume. A weighed body's shapes only say how its weight is spread
+  std::map<std::string, BodyModel::Mass> spec(b.masses.begin(), b.masses.end());
+  for (auto& entry : volume)
+    if (spec.count(entry.first) && spec[entry.first].lb >= 0) {
+      bodies_mass -= spec[entry.first].lb * LB;
+      total -= entry.second;
+      known_total -= known[entry.first];
+    }
   double density = (bodies_mass - known_total) / (total * IN * IN * IN);  // kg/m3 of the rest
   std::map<std::string, RefConst<Shape>> shapes;
   std::map<std::string, double> body_kg;
   for (auto& entry : volume) {
     shapes[entry.first] = compoundOf(boxes[entry.first], density);
-    body_kg[entry.first] = known[entry.first] + density * entry.second * IN * IN * IN;
+    bool weighed = spec.count(entry.first) && spec[entry.first].lb >= 0;
+    body_kg[entry.first] = weighed ? spec[entry.first].lb * LB : known[entry.first] + density * entry.second * IN * IN * IN;
+  }
+  // A body's center of mass where the body model has it. What rides on the chassis without a body of its own (the
+  // wheels and pods at detail 0, the lift's middle stage without its stages) moves the chassis's with it, and adds to
+  // its turning inertia
+  for (auto& entry : spec) {
+    if (!shapes.count(entry.first)) continue;
+    const double* cg = entry.second.cg;
+    Vec3 at_cg(float(cg[0] * IN), float(cg[1] * IN), float(cg[2] * IN));
+    if (entry.first == "chassis") {
+      double kg = body_kg["chassis"];
+      Vec3 sum = at_cg * float(kg);
+      auto ride = [&](double rider_kg, Vec p) {
+        sum += toV(p) * float(rider_kg) - at_cg * float(rider_kg);  // its weight is the chassis's already: moved there
+        Vec3 d = toV(p) - at_cg;
+        if (entry.second.izz > 0) entry.second.izz += rider_kg * (d.GetX() * d.GetX() + d.GetY() * d.GetY());
+      };
+      if (!wheeled) {
+        for (const BodyModel::Wheel& wh : b.wheels) ride(wheel_kg, {wh.x, wh.y, wh.z});
+        for (const WorldOptions::Pod& pod : w->options.pods) ride(pod_kg, {pod.x, pod.y, pod.diameter / 2});
+      }
+      if (!stages && spec.count("mid")) {
+        const double* m = spec["mid"].cg;
+        ride(spec["mid"].lb * LB, {m[0], m[1], m[2]});
+      }
+      at_cg = sum / float(kg);
+    }
+    shapes[entry.first] = OffsetCenterOfMassShapeSettings(at_cg - shapes[entry.first]->GetCenterOfMass(), shapes[entry.first]).Create().Get();
   }
   double sx = w->options.start_x, sy = w->options.start_y;
   Quat start = headingQuat(w->options.start_heading);
@@ -1305,9 +1343,18 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     double mass = std::max(0.05, body_kg[name]);
     int t = addThing(std::string("robot ") + name, K_ROBOT, shapes[name], sx, sy, 0.02, start, true, mass, 0.4, {}, L_ROBOT);
     BodyLockWrite lock(w->physics.GetBodyLockInterface(), w->things[t].id);
-    lock.GetBody().GetMotionProperties()->SetLinearDamping(0.0f);
-    lock.GetBody().GetMotionProperties()->SetAngularDamping(0.0f);
+    MotionProperties* motion = lock.GetBody().GetMotionProperties();
+    motion->SetLinearDamping(0.0f);
+    motion->SetAngularDamping(0.0f);
     lock.GetBody().SetAllowSleeping(false);
+    if (spec.count(name) && spec[name].izz > 0) {
+      // Its turning inertia as the body model has it: its shapes' spread, scaled to it
+      MassProperties props = shapes[name]->GetMassProperties();
+      props.ScaleToMass(float(mass));
+      props.mInertia = props.mInertia * float(spec[name].izz / props.mInertia(2, 2));
+      props.mInertia(3, 3) = 1.0f;
+      motion->SetMassProperties(EAllowedDOFs::All, props);
+    }
     return t;
   };
   w->chassis = make("chassis");
@@ -1315,7 +1362,7 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
   w->carriage = make("carriage");
   w->arm = make("arm");
   w->claw = make("claw");
-  std::printf("Robot bodies (%.0f motors at 0.342 lb, the rest by CAD volume):", known_total / LB / 0.342);
+  std::printf("Robot bodies (the body model's weights, the rest by CAD volume):");
   for (const char* name : {"chassis", "mid", "carriage", "arm", "claw"})
     if (shapes.count(name)) std::printf(" %s %.2f lb", name, body_kg[name] / LB);
   if (wheeled) std::printf(", %zu wheels %.2f lb each, %zu tracking pods %.2f lb each", b.wheels.size(), b.wheel_lb, w->options.pods.size(), b.pod_lb);
@@ -1538,14 +1585,13 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
   auto armTurn = [&](double degrees) { return Quat::sRotation(arm_axis, float((degrees - w->body.arm.cad_angle) * PI / 180)); };
   // Where the claw's pivot is with the arm at degrees from the front stop
   auto clawPivotAfter = [&](double degrees) { return pivot + armTurn(degrees) * Vec3(toWorld(w->claw_pivot) - pivot); };
-  // Puts the arm at degrees from the front stop, the claw level at its end: turned claw.yaw about the vertical through
-  // its pivot from the CAD's facing
-  Quat claw_rest = start * Quat::sRotation(Vec3::sAxisZ(), float(w->body.claw.yaw_deg * PI / 180));
+  // Puts the arm at degrees from the front stop. The claw is pinned to the arm's end, turned against it only by its
+  // tilt cylinders: with them where the CAD has them (extended), it turns with the arm as one piece
   auto placeArm = [&](double degrees) {
     Quat turn = armTurn(degrees);
-    bi.SetPositionAndRotation(w->things[w->arm].id, pivot + turn * Vec3(toWorld({0, 0, 0}) - pivot), turn * start, EActivation::Activate);
-    if (w->claw >= 0)
-      bi.SetPositionAndRotation(w->things[w->claw].id, clawPivotAfter(degrees) - claw_rest * toV(w->claw_pivot), claw_rest, EActivation::Activate);
+    RVec3 origin = pivot + turn * Vec3(toWorld({0, 0, 0}) - pivot);
+    bi.SetPositionAndRotation(w->things[w->arm].id, origin, turn * start, EActivation::Activate);
+    if (w->claw >= 0) bi.SetPositionAndRotation(w->things[w->claw].id, origin, turn * start, EActivation::Activate);
   };
   w->arm_mid_deg = w->body.arm.back_stop / 2;
   if (w->arm >= 0) {
@@ -1567,6 +1613,9 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     s.mPoint1 = s.mPoint2 = clawPivotAfter(w->arm_mid_deg);
     s.mHingeAxis1 = s.mHingeAxis2 = arm_axis;
     s.mNormalAxis1 = s.mNormalAxis2 = normal;
+    // The tilt cylinders: a stiff push either way (the CAD sweep: the claw is free from 128 deg nose-down to 56 nose-up)
+    s.mLimitsMin = float(-56 * PI / 180);
+    s.mLimitsMax = float(128 * PI / 180);
     s.mMotorSettings = MotorSettings(25.0f, 1.0f);
     s.mMotorSettings.SetTorqueLimit(30.0f);
     w->claw_joint = static_cast<HingeConstraint*>(bi.CreateConstraint(&s, w->things[w->arm >= 0 ? w->arm : w->chassis].id, w->things[w->claw].id));
@@ -1575,10 +1624,7 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     w->physics.AddConstraint(w->claw_joint);
   }
   // The arm starts where the body model says
-  if (w->arm >= 0) {
-    placeArm(w->body.arm.start_angle);
-    if (w->claw_joint) w->claw_joint->SetTargetAngle(float(-(w->body.arm.start_angle - w->arm_mid_deg) * PI / 180));
-  }
+  if (w->arm >= 0) placeArm(w->body.arm.start_angle);
   // A preload: a pin standing in the middle of the jaws (the claw grabs it when the code first closes it)
   if (w->body.claw.preload && w->claw >= 0 && w->pin_shape) {
     RVec3 cp;
@@ -1589,9 +1635,30 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     addPin(middle.GetX(), middle.GetY(), middle.GetZ() - w->pin_length / 2, Quat::sIdentity(), RED, YELLOW);
     w->things.back().name = "preload";
   }
-  // The whole robot's turning inertia about its center, for the tires
-  double m = w->robot_mass, hw = w->body.width_in * IN / 2, hl = w->body.length_in * IN / 2;
-  w->robot_inertia_z = m * (4 * hw * hw + 4 * hl * hl) / 12;
+  // The whole robot (its bodies as they start): its center of mass, and its turning inertia about the vertical through it
+  double mass = 0, turning = 0;
+  Vec3 center = Vec3::sZero();
+  std::vector<std::pair<double, Vec3>> parts;
+  for (size_t t = 0; t < w->things.size(); t++) {
+    if (!robotKind(w->things[t].kind) || !w->things[t].simulated) continue;
+    BodyLockRead lock(w->physics.GetBodyLockInterface(), w->things[t].id);
+    const Body& body = lock.GetBody();
+    double kg = 1.0 / body.GetMotionProperties()->GetInverseMass();
+    Vec3 p(body.GetCenterOfMassPosition());
+    parts.push_back({kg, p});
+    mass += kg;
+    center += p * float(kg);
+    turning += body.GetInverseInertia().Inversed3x3()(2, 2);
+  }
+  center /= float(mass);
+  for (auto& part : parts) {
+    Vec3 d = part.second - center;
+    turning += part.first * (d.GetX() * d.GetX() + d.GetY() * d.GetY());
+  }
+  w->robot_inertia_z = turning;
+  Vec3 cg = start.Conjugated() * (center / float(IN) - Vec3(float(sx), float(sy), 0.02f));
+  std::printf("Robot: %.2f kg, center of mass %.2f in right, %.2f forward, %.2f up, turning inertia %.3f kg m2\n", mass, cg.GetX(),
+              cg.GetY(), cg.GetZ(), turning);
   return true;
 }
 
@@ -1777,8 +1844,8 @@ void step(double dt) {
   double yaw = std::atan2(f.GetX(), f.GetY());
   w->heading += std::remainder(yaw - w->last_yaw, 2 * PI);
   w->last_yaw = yaw;
-  // The claw keeps level: it turns back by however far the arm has turned from the middle of its swing
-  if (w->claw_joint && w->arm_joint) w->claw_joint->SetTargetAngle(float(-w->arm_joint->GetCurrentAngle() + w->claw_tilt * PI / 180));
+  // The claw's tilt cylinders turn it against the arm
+  if (w->claw_joint) w->claw_joint->SetTargetAngle(float(w->claw_tilt * PI / 180));
   clawStep();
   if (w->options.game_objects && w->now >= w->next_loader_check) {
     serviceLoaders();

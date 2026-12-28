@@ -97,13 +97,14 @@ const double V5_W0 = 122.7 / 100.0;  // The motor line's free speed, in rated sp
 const double V5_GOVERNOR = 20;       // The speed cap's stiffness: stalls of torque per rated speed of error
 double stallNm(double watts, double free_rpm) { return (watts >= 8 ? 2.1 : 1.05) * 100.0 / free_rpm; }
 
-// A motor at 0 V in coast drags against being turned with speed: COAST_DRAG of brake's shorted-winding drag. Measured on
-// this robot (cad-measurements.md 1): its driver logs' 90 coast-downs slow at 20 in/s2 + 3.0/s x speed, and a coasting
-// side under a full-power one stops within 0.4 s - 0.0021 Nm per rad/s at each blue motor's output, 0.24 of the brake
-// slope (0.20-0.28). Six times what VEX's free current (0.14 A) makes: the windings at 0 V aren't fully open, or the
-// gears' losses grow with speed - the logs can't tell, the law is what they show. Powered, the published curves are
-// what's left at the output, so the motor's losses are in them already
-const double COAST_DRAG = 0.24;
+// The drive train drags with speed: DRIVE_DRAG of brake's shorted-winding drag at each motor's output, 0.0021 Nm per
+// rad/s for a blue motor. Measured on this robot (cad-measurements.md 1): its driver logs' 90 coast-downs slow at
+// 20 in/s2 + 3.0/s x speed (0.20-0.28 of the brake slope), six times what VEX's free current (0.14 A) gives the motor
+// alone - so it's the train's (gears, bearings, wheels), there whether the motors are powered or not: with it on the
+// powered motors too, full-power turns in place come out as the logs' (~510 deg/s 0.45 s in: 513; 560-600 without, at
+// any roller drag up to 0.7). The published motor curves are what's left at the motor's output, its own
+// losses in them already
+const double DRIVE_DRAG = 0.24;
 // A motor's dry friction at its output (fraction of stall): its breakaway, with the drive's bearings and rolling
 // making the coast-downs' 20 in/s2 (robot-body.txt)
 const double MOTOR_DRAG_DRY = 0.012;
@@ -136,12 +137,10 @@ double motorTorqueFraction(MotorState& m, double pos, double vel, double stall) 
     // Hold: full power at 15 degrees off, damped
     volts = clampValue(12.0 * (m.hold_deg - pos) / 15.0 - 36.0 * speed, -12, 12);
     fraction = v5Torque(volts, speed);
-  } else {
-    fraction = clampValue(-COAST_DRAG * V5_T0 * speed / V5_W0, -1, 1);  // Coast
   }
+  // Coast: the windings open, nothing (VEX: "no other force applied"; the logs read 0 A at 0 V at every speed)
   m.applied_v = volts;
-  // What it reports: coasting draws nothing from the battery (the logs read 0 A at 0 V at every speed)
-  m.current_a = m.mode == 0 && m.stop_mode == 0 ? 0 : std::fabs(fraction) * CURRENT_LIMIT_A;
+  m.current_a = std::fabs(fraction) * CURRENT_LIMIT_A;
   m.torque_nm = fraction * stall;
   return fraction;
 }
@@ -308,9 +307,10 @@ void takeDriveCommands() {
 
 // Detail 1+: each side's motors turn its wheels through the gears (the wheels are bodies, gripping the tiles
 // themselves). Every motor on its own command, the V5 motor model (v5Torque); the gear train passes
-// drive.gear_efficiency of it, and a coasting or braking motor, back-driven, takes its drag through the same gears. Dry
-// drag on the axles: each motor's breakaway (MOTOR_DRAG_DRY), the shafts in their bearings (drive.bearing_drag) and the
-// tires rolling (drive.rolling_resistance), of the weight on them. Motor degrees per wheel radian
+// drive.gear_efficiency of it, and a braking motor, back-driven, takes its drag through the same gears; the train drags
+// with speed (DRIVE_DRAG). Dry drag on the axles: each motor's breakaway (MOTOR_DRAG_DRY), the shafts in their bearings
+// (drive.bearing_drag) and the tires rolling (drive.rolling_resistance), of the weight on them. Motor degrees per wheel
+// radian
 double drive_ratio = 1;
 void wheelDrive3d() {
   takeDriveCommands();
@@ -331,7 +331,9 @@ void wheelDrive3d() {
       m.current_a = taken.current_a;
       m.torque_nm = taken.torque_nm;
     }
-    double torque = driving * efficiency * side_gain[s] * (1 + gauss(real.error(real.accel_noise))) + dragging;
+    double speed = vel / (free_rpm * 6.0);  // The motors' speed, of rated
+    double train = -(double)ports.size() * DRIVE_DRAG * V5_T0 / V5_W0 * speed * stall * drive_ratio;
+    double torque = driving * efficiency * side_gain[s] * (1 + gauss(real.error(real.accel_noise))) + dragging + train;
     double weight = p3::robotMassKg() / 2 * 9.81, radius = robot.body.wheels[0].diameter / 2 * M_PER_IN;
     double drag = ports.size() * MOTOR_DRAG_DRY * stall * drive_ratio / efficiency +
                   (robot.body.bearing_drag + robot.body.rolling_resistance) * weight * radius;

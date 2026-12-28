@@ -40,19 +40,23 @@ struct ClawModel {
   char grip_port = 0;         // 'A'-'H', 0 = none
   bool open_value = true;     // The port's value that opens it
   char tilt_port = 0;
-  double tilt_deg = 20;       // How far the tilt piston turns it
+  double tilt_deg = 20;       // How far the tilt piston, on, turns it nose-down against the arm
   int32_t sensor_port = 0;    // Its distance sensor
   bool preload = false;       // A pin starts in the jaws
   bool has_grip_box = false, has_sensor_pos = false;
   double grip_box[6] = {0};   // x min, x max, y min, y max, z min, z max: a pin through here can be grabbed
   double sensor_pos[3] = {0};
   double sensor_dir[3] = {0, 1, 0};  // the way the sensor looks (robot frame at the CAD's pose)
-  double yaw_deg = 0;  // the claw on the robot is turned this far about the vertical through its pivot from the CAD's
 };
 
 struct BodyModel {
   double width_in = 15, length_in = 15;  // Side to side, front to back
   double mass_lb = 12;
+  // 3D: each body's weight and center of mass (robot frame at the CAD's pose, lift down, in) and turning inertia about
+  // the vertical through it (kg m2, 0 = from its shapes). lb < 0: what's left of mass_lb. Bodies without one share what's
+  // left by their shapes' volume
+  struct Mass { double lb = -1; double cg[3] = {0, 0, 0}; double izz = 0; };
+  std::vector<std::pair<std::string, Mass>> masses;
   // How easily contacts push the robot sideways and turn it, compared with pushing it forward or back
   // (the wheels' grip resists sideways sliding)
   double side_push = 0.3, turn_push = 0.6;
@@ -160,6 +164,19 @@ inline bool loadBodyModel(const char* path, BodyModel& b) {
       }
       continue;
     }
+    if (key.rfind("mass.", 0) == 0) {
+      BodyModel::Mass mass;
+      const char* p = text.c_str();
+      char* end = nullptr;
+      if (text.rfind("rest", 0) == 0) p += 4;
+      else mass.lb = std::strtod(p, &end), p = end;
+      bool ok = true;
+      for (int i = 0; i < 3 && ok; i++) { mass.cg[i] = std::strtod(p, &end); ok = end != p; p = end; }
+      mass.izz = std::strtod(p, &end);
+      if (!ok) std::fprintf(stderr, "%s:%d: %s needs lb (or rest) x y z [izz] (skipped)\n", path, number, name);
+      else b.masses.push_back({key.substr(5), mass});
+      continue;
+    }
     if (key.rfind("claw.", 0) == 0) {
       std::string k = key.substr(5);
       if (k == "grip_port") b.claw.grip_port = port();
@@ -171,7 +188,6 @@ inline bool loadBodyModel(const char* path, BodyModel& b) {
       else if (k == "grip_box") b.claw.has_grip_box = numbers(b.claw.grip_box, 6);
       else if (k == "sensor_pos") b.claw.has_sensor_pos = numbers(b.claw.sensor_pos, 3);
       else if (k == "sensor_dir") numbers(b.claw.sensor_dir, 3);
-      else if (k == "yaw") b.claw.yaw_deg = v;
       else known = false;
       if (!known) std::fprintf(stderr, "%s:%d: unknown setting \"%s\" (skipped)\n", path, number, name);
       continue;
