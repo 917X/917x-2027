@@ -28,6 +28,9 @@ struct MechanismModel {
   // its output shaft (kg m2: its rotor through its cartridge's gears)
   int idle_motors = 0;
   double motor_inertia = 0;
+  // 3D ROTOR: its flaps (CAD parts named "...flap...") made this much longer at their outer ends, shorter if negative
+  // (import-cad.py makes their collision boxes so; the viewer draws them so)
+  double flap_extend_in = 0;
   // WINCH: the string goes loose for slack_deg below the bottom, then winds the other way and lifts again.
   // top_deg: the top of travel, above the bottom (0 = no top stop)
   double slack_deg = 60, top_deg = 0;
@@ -241,6 +244,7 @@ inline bool loadBodyModel(const char* path, BodyModel& b) {
     else if (key == "time_constant_s") m->time_constant_s = v;
     else if (key == "idle_motors") m->idle_motors = (int)v;
     else if (key == "motor_inertia") m->motor_inertia = v;
+    else if (key == "flap_extend_in") m->flap_extend_in = v;
     else if (key == "slack_deg") m->slack_deg = v;
     else if (key == "top_deg") m->top_deg = v;
     else if (key == "ratio") m->ratio = v;

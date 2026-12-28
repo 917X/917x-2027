@@ -2793,7 +2793,7 @@ std::string json(const std::string& glb_base64) {
     for (size_t k = 0; k < map.size(); k++) out += (k ? "," : "") + std::string("\"") + escape(map[k].first) + "\":" + std::to_string(map[k].second);
     out += "},\"hide\":[";
     for (size_t k = 0; k < w->body.cad_hide.size(); k++) out += (k ? "," : "") + std::string("\"") + escape(w->body.cad_hide[k]) + "\"";
-    out += "]}";
+    out += "],\"flapExtendIn\":" + fmt(w->body.toggler.flap_extend_in, 3) + "}";
   }
   out += "}";
   return out;

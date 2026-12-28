@@ -10,6 +10,9 @@ Reads the cad.* settings in sim/robot-body.txt:
                 carriage, arm, claw, mid. Everything else is the chassis
   cad.hide      CAD nodes to leave out (placeholders), space separated
   cad.min_part_in   parts smaller than this (largest side, inches) don't collide (screws, nuts)
+  toggler.flap_extend_in   the toggler's flaps (parts named "...flap..." in its body) this much longer at their
+                outer ends, away from its hinge (the robot's x through its origin), or shorter if negative; the
+                viewer draws them so too
 Each part becomes one box (its mesh's bounding box, turned with the part). Writes, in robot-frame inches
 (x = right, y = forward, z = up, origin = robot center on the floor):
   cad_to_robot m0 .. m15     column-major 4x4, CAD units -> robot inches
@@ -111,6 +114,8 @@ def main():
             bodies[value] = key[len("cad.body."):]
     hide = set(settings.get("cad.hide", "").split())
     min_part = float(settings.get("cad.min_part_in", "0.3"))
+    flap_extend = float(settings.get("toggler.flap_extend_in", "0").split()[0])
+    origins = {}  # body -> its origin (robot inches)
 
     with open(glb_path, "rb") as f:
         data = f.read()
@@ -151,6 +156,7 @@ def main():
         if name in bodies:
             o = transform(robot, [0, 0, 0])
             out.append(f"origin {body} {o[0]:.4f} {o[1]:.4f} {o[2]:.4f}")
+            origins[body] = o
         if "mesh" in n:
             lo = [1e9] * 3
             hi = [-1e9] * 3
@@ -172,6 +178,13 @@ def main():
                 q = quat_from_columns(*units)
                 norm = math.sqrt(sum(v * v for v in q))
                 q = [v / norm for v in q]
+                if body == "toggler" and flap_extend and "flap" in name.rsplit("/", 1)[-1].lower():
+                    # Longer (or shorter) along its length, at the end away from the hinge
+                    k = max(range(3), key=lambda i: half[i])
+                    o = origins[body]
+                    out_dir = 1 if units[k][1] * (center[1] - o[1]) + units[k][2] * (center[2] - o[2]) > 0 else -1
+                    half[k] += flap_extend / 2
+                    center = [center[i] + units[k][i] * out_dir * flap_extend / 2 for i in range(3)]
                 h = [max(v, 0.02) for v in half]
                 out.append(f"box {body} {center[0]:.4f} {center[1]:.4f} {center[2]:.4f} {h[0]:.4f} {h[1]:.4f} {h[2]:.4f} "
                            f"{q[0]:.5f} {q[1]:.5f} {q[2]:.5f} {q[3]:.5f}")

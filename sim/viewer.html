@@ -1463,6 +1463,10 @@ function start() {
       return bodyFrames.get(id);
     }
 
+    // The toggler's flaps, drawn as much longer (shorter) at their outer ends as import-cad.py made their collision boxes
+    // (robot-body.txt's toggler.flap_extend_in)
+    const togglerId = W.bodies.find(b => b.name === 'robot toggler')?.id, flapExtend = model.flapExtendIn || 0;
+    const flaps = new Set();     // their meshes
     // Pieces: CAD nodes without a mesh (import-robot.py's structure); meshes belong to the nearest one above them
     const pieces = new Map();    // name -> piece
     const votes = new Map();     // material -> { metal, plastic, rubber }: triangles of parts whose names say so
@@ -1484,6 +1488,7 @@ function start() {
         if (piece) piece.children.push(p);
         piece = p;
       } else if (name) part = name;
+      if (o.isMesh && flapExtend && body === togglerId && /flap/i.test((part || '').split('/').pop())) flaps.add(o);
       if (o.isMesh && objects.has(body)) {
         if (!piece.batches.has(o.material)) piece.batches.set(o.material, []);
         piece.batches.get(o.material).push(o);
@@ -1523,7 +1528,25 @@ function start() {
         for (const m of meshes) {
           const g = m.geometry, P = g.attributes.position;
           M.multiplyMatrices(cadToRobot, m.matrixWorld).premultiply(inv);
-          for (let i = 0; i < P.count; i++) positions.push(...v.fromBufferAttribute(P, i).applyMatrix4(M).toArray());
+          let stretch = null;
+          if (flaps.has(m)) {
+            // Along its longest side, away from the hinge (the robot's x through the piece's origin): the half of it
+            // past its middle moves out
+            if (!g.boundingBox) g.computeBoundingBox();
+            const cols = [0, 1, 2].map(k => new THREE.Vector3().setFromMatrixColumn(M, k));
+            const size = g.boundingBox.getSize(new THREE.Vector3());
+            const k = [0, 1, 2].reduce((a, b) => size.getComponent(b) * cols[b].length() > size.getComponent(a) * cols[a].length() ? b : a);
+            const middle = g.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(M);
+            const hinge = new THREE.Vector3(1, 0, 0).transformDirection(inv);
+            const out = cols[k].normalize();
+            if (out.dot(middle.clone().addScaledVector(hinge, -middle.dot(hinge))) < 0) out.negate();
+            stretch = { at: out.dot(middle), out };
+          }
+          for (let i = 0; i < P.count; i++) {
+            v.fromBufferAttribute(P, i).applyMatrix4(M);
+            if (stretch && v.dot(stretch.out) > stretch.at) v.addScaledVector(stretch.out, flapExtend);
+            positions.push(v.x, v.y, v.z);
+          }
           const flip = M.determinant() < 0, n = g.index ? g.index.count : P.count;
           for (let i = 0; i < n; i += 3) {
             const a = g.index ? g.index.getX(i) : i, b = g.index ? g.index.getX(i + 1) : i + 1, c = g.index ? g.index.getX(i + 2) : i + 2;
