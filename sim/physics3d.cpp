@@ -42,6 +42,7 @@
 
 namespace rwsim {
 namespace p3 {
+bool tryGrip();
 namespace {
 
 using namespace JPH;
@@ -240,6 +241,10 @@ struct World {
   // turning) against their bushings' drag. Put back around the hub each step: the rollers in touch change
   struct RollerRing { int ring, hub; Vec3 axle; };  // axle: in the hub's own frame
   std::vector<RollerRing> rings;
+  // Detail 2: each omni roller on its own axle. Its bushing drags in proportion to the load on it, which its axle
+  // carried last step: drag_m (N m per N) times that
+  struct RollerAxle { Ref<HingeConstraint> hinge; double drag_m; };
+  std::vector<RollerAxle> roller_axles;
   // Detail 0: the wheels drawn on the chassis, turned by the drive model (robot frame: where, the way it rolls)
   struct DrawnWheel { Vec at; Vec3 roll_axis; double radius; double angle = 0; };
   std::vector<DrawnWheel> drawn;
@@ -1516,11 +1521,15 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
           rh.mPoint1 = rh.mPoint2 = at_world;
           rh.mHingeAxis1 = rh.mHingeAxis2 = tangent * Vec3::sAxisY();
           rh.mNormalAxis1 = rh.mNormalAxis2 = tangent * Vec3::sAxisZ();
-          // A roller's bushing: the same drag rolling sideways as detail 1's ring, at the roller's radius
-          rh.mMaxFrictionTorque = float(b.roller_drag * w->robot_mass * G / b.wheels.size() * roller_r * IN);
+          // A roller's bushing: the same drag rolling sideways as detail 1's ring, at the roller's radius, of the load on
+          // it (step() keeps it up to date; to start, a row's share of the wheel's)
+          double drag_m = b.roller_drag * roller_r * IN;
+          rh.mMaxFrictionTorque = float(drag_m * w->robot_mass * G / b.wheels.size() / 2);
           rh.mNumVelocityStepsOverride = 30;
           rh.mNumPositionStepsOverride = 10;
-          w->physics.AddConstraint(bi.CreateConstraint(&rh, w->things[t].id, w->things[rt].id));
+          auto* roller_axle = static_cast<HingeConstraint*>(bi.CreateConstraint(&rh, w->things[t].id, w->things[rt].id));
+          w->physics.AddConstraint(roller_axle);
+          w->roller_axles.push_back({roller_axle, drag_m});
         }
       }
     }
@@ -1623,9 +1632,18 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     w->claw_joint->SetTargetAngle(0);
     w->physics.AddConstraint(w->claw_joint);
   }
-  // The arm starts where the body model says
+  // The arm starts where the body model says, the claw turned as its tilt port off has it
   if (w->arm >= 0) placeArm(w->body.arm.start_angle);
-  // A preload: a pin standing in the middle of the jaws (the claw grabs it when the code first closes it)
+  w->claw_tilt = w->body.claw.tilt_off_deg;
+  if (w->claw_joint) {
+    RVec3 wrist = clawPivotAfter(w->body.arm.start_angle), p;
+    Quat r, tilt = Quat::sRotation(arm_axis, float(w->claw_tilt * PI / 180));
+    bi.GetPositionAndRotation(w->things[w->claw].id, p, r);
+    bi.SetPositionAndRotation(w->things[w->claw].id, wrist + tilt * Vec3(p - wrist), tilt * r, EActivation::Activate);
+    w->claw_joint->SetTargetAngle(float(w->claw_tilt * PI / 180));
+  }
+  // A preload: a pin standing in the middle of the jaws, held there: they're shut while the grip port is off, as when
+  // the robot's turned on
   if (w->body.claw.preload && w->claw >= 0 && w->pin_shape) {
     RVec3 cp;
     Quat cr;
@@ -1634,6 +1652,7 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     Vec3 middle = Vec3(cp) / float(IN) + cr * Vec3(float((b[0] + b[1]) / 2), float((b[2] + b[3]) / 2), float((b[4] + b[5]) / 2));
     addPin(middle.GetX(), middle.GetY(), middle.GetZ() - w->pin_length / 2, Quat::sIdentity(), RED, YELLOW);
     w->things.back().name = "preload";
+    if (!w->claw_open) tryGrip();
   }
   // The whole robot (its bodies as they start): its center of mass, and its turning inertia about the vertical through it
   double mass = 0, turning = 0;
@@ -1819,6 +1838,9 @@ void step(double dt) {
   }
   w->physics.Update(float(dt), 1, w->temp.get(), w->jobs.get());
   w->now += dt;
+  // Each omni roller's bushing drags with the load its axle carried this step
+  for (World::RollerAxle& roller : w->roller_axles)
+    roller.hinge->SetMaxFrictionTorque(float(roller.drag_m * roller.hinge->GetTotalLambdaPosition().Length() / dt));
   // Each omni wheel's ring of rollers back around its hub (still sliding as it was: the next rollers take over)
   for (const World::RollerRing& ring : w->rings) {
     BodyID hub = w->things[ring.hub].id, id = w->things[ring.ring].id;

@@ -690,7 +690,7 @@ void physicsStep3d(double dt) {
     if (closed != claw_closed) p3::setClawClosed(closed, std::sqrt(100 / air_psi));
     claw_closed = closed;
   }
-  if (claw.tilt_port) p3::setClawTilt(adi_acted[claw.tilt_port - 'A' + 1] ? claw.tilt_deg : 0);
+  if (claw.tilt_port) p3::setClawTilt(adi_acted[claw.tilt_port - 'A' + 1] ? claw.tilt_on_deg : claw.tilt_off_deg);
   bool wheels = p3::hasWheels();
   if (wheels) {
     wheelDrive3d();
