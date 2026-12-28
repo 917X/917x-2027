@@ -272,8 +272,9 @@ void takeDriveCommands() {
 }
 
 // Detail 1+: each side's motors turn its wheels through the gears (the wheels are bodies, gripping the tiles
-// themselves). Every motor on its own command, the same model as the mechanisms' motors; the gears' drag is the drive's
-// kS. Motor degrees per wheel radian
+// themselves). Every motor on its own command, the same model as the mechanisms' motors. The gears' drag is the drive
+// model's: kS of dry friction (on the axles), and a drag growing with speed that leaves the drive model's top speed,
+// (12 - kS) / kV, at 12 V. Motor degrees per wheel radian
 double drive_ratio = 1;
 void wheelDrive3d() {
   takeDriveCommands();
@@ -281,7 +282,7 @@ void wheelDrive3d() {
     const std::vector<int32_t>& ports = s == 0 ? robot.left_ports : robot.right_ports;
     if (ports.empty()) continue;
     double pos = p3::sideWheelAngle(s) * 180 / PI * drive_ratio, vel = p3::sideWheelRate(s) * 180 / PI * drive_ratio;
-    double stall = stallNm(11, motors()[ports[0]].free_rpm), torque = 0;
+    double free_rpm = motors()[ports[0]].free_rpm, stall = stallNm(11, free_rpm), torque = 0;
     for (int32_t p : ports) {
       MotorState taken = drive_taken.count(p) ? drive_taken[p] : motors()[p];
       torque += motorTorqueFraction(taken, pos, vel, stall) * stall * drive_ratio;
@@ -291,6 +292,9 @@ void wheelDrive3d() {
       m.torque_nm = taken.torque_nm;
     }
     torque *= side_gain[s] * (1 + gauss(real.error(real.accel_noise)));
+    double free_ips = free_rpm / 60.0 * robot.inches_per_motor_rev;
+    double viscous = std::max(0.0, side_model[s].kV * free_ips / 12 - 1);  // Of stall torque, at free speed
+    torque -= ports.size() * stall * drive_ratio * viscous * vel / (free_rpm * 6.0);
     double drag = ports.size() * stall * drive_ratio * side_model[s].kS / 12;
     p3::driveSide(s, torque, drag);
   }
@@ -682,6 +686,7 @@ void physicsStep3d(double dt) {
       m.raw_deg += m.rpm * 6.0 * dt;
       driveMotorReport(m, sides[s].wheel);
     }
+    if (!wheels) p3::rollDrawnWheels(s, sides[s].wheel * dt);
   }
   if (wheels) {
     // Tracking wheels on their pods: what they really rolled (slipping, scrubbing, bouncing as it happens), read
@@ -699,10 +704,12 @@ void physicsStep3d(double dt) {
   }
   // Tracking wheels measure how far the robot really moved where they're mounted: from where that spot is, not
   // its velocity (pushing into a wall leaves velocity into it that the contacts then undo)
+  int drawn_pod = 0;
   auto track = [&](int32_t port, p3::Vec spot, bool forward, double diameter, p3::Vec& last, bool& primed) {
     if (port < 0 || wheels) return;
     p3::Vec now = p3::pointPosition(spot);
     p3::Vec moved = p3::intoRobotFrame({now.x - last.x, now.y - last.y, now.z - last.z});
+    p3::rollDrawnTracker(drawn_pod++, primed ? (forward ? moved.y : moved.x) : 0);
     double travel = trackerTravel(forward ? 0 : 1, primed ? (forward ? moved.y : moved.x) : 0, dt);
     last = now;
     primed = true;

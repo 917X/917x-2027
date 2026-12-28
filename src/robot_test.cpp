@@ -35,9 +35,9 @@ void robotTest() {
   stop(300);
   drive(-10, 10, 700);
   stop(300);
-  drive(12, 5, 1200);
+  drive(12, 5, 700);
   stop(300);
-  drive(5, 12, 1200);
+  drive(5, 12, 700);
   stop(400);
 
   // Mechanisms: lift to the top and down, the arm over to the back and home, the claw, the claw's tilt

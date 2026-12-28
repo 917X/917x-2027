@@ -70,7 +70,6 @@ const double SEAT_SIDEWAYS = 0.75, SEAT_BELOW = 0.6, SEAT_ABOVE = 4.5;
 // Loader: a chute 4.02 x 3.74 outside, 3.39 inside, 22.97 tall, open toward the field for the bottom 11.85
 const double LOADER_W = 4.02, LOADER_D = 3.74, LOADER_IN = 3.39, LOADER_H = 22.97, LOADER_OPENING = 11.85;
 const double WALL_H = 11.54, WALL_T = 2.0;
-const double ROLLER_DRAG = 0.1;  // An omni wheel's drag rolling sideways, as a fraction of its load (ESTIMATE)
 
 // ============================================================================
 // JOLT PLUMBING
@@ -130,7 +129,7 @@ class MovingOnly final : public ObjectLayerFilter {
 };
 
 // What each body is, for contacts and the replay
-// K_WHEEL: the robot's wheels and omni rollers (detail 1+), which grip what they roll on; the rest of the robot is K_ROBOT
+// K_WHEEL: the robot's wheels and omni rollers, which grip what they roll on; the rest of the robot is K_ROBOT
 enum Kind { K_FLOOR, K_WALL, K_GOAL, K_LOADER, K_TOGGLE, K_PIN, K_CUP, K_ROBOT, K_WHEEL };
 const char* kindName(Kind k) {
   static const char* names[] = {"floor", "wall", "goal", "loader", "toggle", "pin", "cup", "robot", "wheel"};
@@ -144,7 +143,9 @@ struct Thing {
   std::string name;
   Kind kind;
   bool is_static = false;
-  bool simulated = true;  // false: drawn only (the lift's middle stage)
+  bool simulated = true;  // false: drawn only (the lift's middle stage, detail 0's wheels)
+  bool record = true;     // false: not in the replay (an omni wheel's rollers: the viewer draws them with their wheel)
+  int drawn = -1;         // A drawn-only wheel: its index in World::drawn
   std::vector<Part> parts;
   double last[7] = {1e9, 0, 0, 0, 0, 0, 1};  // Last recorded pose
   double pose0[7] = {0, 0, 0, 0, 0, 0, 1};
@@ -227,13 +228,22 @@ struct World {
   bool claw_open = false;
   double time_offset = 0;    // The physics clock at the replay's 0
   double wall_shift[4] = {0, 0, 0, 0};  // Each wall out from where it should be (+y, +x, -y, -x walls), inches
-  // Detail 1+: the drive wheels on their axles, the tracking wheel pods, omni contacts
+  // Detail 1+: the drive wheels on their axles, the tracking wheel pods
   struct WheelBody {
     int thing, side;
     Ref<HingeConstraint> axle;
     double angle = 0, rate = 0;  // Turned on its axle (rad, + = rolling forward), and how fast
   };
   std::vector<WheelBody> wheels;
+  // Detail 1: an omni wheel's rollers, all of them as one ring around its hub, sliding along the axle (the rollers
+  // turning) against their bushings' drag. Put back around the hub each step: the rollers in touch change
+  struct RollerRing { int ring, hub; Vec3 axle; };  // axle: in the hub's own frame
+  std::vector<RollerRing> rings;
+  // Detail 0: the wheels drawn on the chassis, turned by the drive model (robot frame: where, the way it rolls)
+  struct DrawnWheel { Vec at; Vec3 roll_axis; double radius; double angle = 0; };
+  std::vector<DrawnWheel> drawn;
+  std::vector<int> drawn_side;  // drawn index -> drive side (0, 1), or -1 - pod
+  std::vector<std::pair<std::string, int>> wheel_nodes;  // CAD node -> things index (wheel_lf...)
   struct PodBody {
     int arm, wheel;
     Vec pivot, down_at;       // Robot frame: the hinge; where the spring pulls the wheel down
@@ -242,8 +252,6 @@ struct World {
     double travel = 0;        // Rolled since it was last read (in)
   };
   std::vector<PodBody> pods;
-  std::map<int, Vec3> omni;   // things index -> its axle in its own frame: an omni wheel (its rollers slide that way)
-  std::map<int, double> omni_radius, omni_load;  // Its radius (in) and the weight it carries (N)
   double tire_mu = 0.9;
   std::function<double(double, double)> tile_grip;
   RandomStream piece_rng{1, "pieces"}, load_rng{1, "match loads"};
@@ -292,22 +300,13 @@ class Contacts final : public ContactListener {
     if (ta < 0 || tb < 0) return;
     Kind ka = w->things[ta].kind, kb = w->things[tb].kind;
     // A wheel grips what it rolls on: the tiles as hard as the drive's tires do (tire_mu, times this tile's grip).
-    // An omni wheel's rollers turn freely along its axle: the contact lets it slide that way (the surface moving with
-    // it, like a conveyor's), and it grips only around the wheel
+    // An omni wheel slides along its axle by its rollers turning (their own bodies, or a ring of them on a slider)
     if ((ka == K_WHEEL) != (kb == K_WHEEL)) {
-      bool wheel_a = ka == K_WHEEL;
-      int tw = wheel_a ? ta : tb;
-      Kind other = wheel_a ? kb : ka;
+      Kind other = ka == K_WHEEL ? kb : ka;
       RVec3 p = manifold.GetWorldSpaceContactPointOn1(0);
       double grip = w->tile_grip ? w->tile_grip(p.GetX() / IN, p.GetY() / IN) : 1;
       s.mCombinedFriction = float(other == K_FLOOR ? w->tire_mu * grip : 0.5);
       s.mCombinedRestitution = 0;
-      auto omni = w->omni.find(tw);
-      if (omni != w->omni.end()) {
-        Vec3 axis = (wheel_a ? a : b).GetRotation() * omni->second;
-        Vec3 slide = b.GetPointVelocity(p) - a.GetPointVelocity(p);
-        s.mRelativeLinearSurfaceVelocity = -axis * slide.Dot(axis);
-      }
       if (other == K_WALL) w->touching_wall = true;
     }
     // The tires do the robot's grip on the floor (engine side): its parts slide on the floor
@@ -1235,6 +1234,36 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
         if (std::fabs(box.c[0] - wh.x) < wh.width / 2 + 0.35 && std::hypot(box.c[1] - wh.y, box.c[2] - wh.z) < wh.diameter / 2) return true;
       return false;
     }), chassis.end());
+    // The wheels carry the robot: the CAD's boxes are loose around its parts, and some (standoffs, a motor's box)
+    // reached to the floor and held the chassis up on frictionless contacts, taking the tires' weight and grip. Nothing
+    // but the wheels comes closer to the floor than the ground clearance
+    double floor = 1e9;
+    for (const BodyModel::Wheel& wh : b.wheels) floor = std::min(floor, wh.z - wh.diameter / 2);
+    double lowest = floor + b.ground_clearance_in;
+    std::vector<BoxSpec> kept;
+    for (BoxSpec box : chassis) {
+      Quat q = Quat(float(box.q[0]), float(box.q[1]), float(box.q[2]), float(box.q[3])).Normalized();
+      Vec3 axes[3] = {q * Vec3::sAxisX(), q * Vec3::sAxisY(), q * Vec3::sAxisZ()};
+      double reach = 0;
+      int up = 0;
+      for (int k = 0; k < 3; k++) {
+        reach += std::fabs(axes[k].GetZ()) * box.h[k];
+        if (std::fabs(axes[k].GetZ()) > std::fabs(axes[up].GetZ())) up = k;
+      }
+      double bottom = box.c[2] - reach, top = box.c[2] + reach;
+      if (bottom >= lowest) { kept.push_back(box); continue; }
+      if (top < lowest + 0.05) continue;  // All of it under the clearance
+      if (std::fabs(axes[up].GetZ()) > 0.999) {
+        // Upright: cut its bottom off at the clearance
+        double cut = (lowest - bottom) / 2;
+        box.h[up] -= cut;
+        box.c[2] += cut;
+      } else {
+        box.c[2] += lowest - bottom;  // Tilted: lifted clear
+      }
+      kept.push_back(box);
+    }
+    chassis = kept;
   }
 
   // Mass: the robot's weight shared by volume, less the wheels and pods
@@ -1308,6 +1337,44 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
       w->lift_joint = slide(w->chassis, w->carriage, top);
     }
   }
+  // Wheel names: by side and end (the viewer's CAD nodes wheel_lf, wheel_lr, wheel_rf, wheel_rr); trackers by the way
+  // they measure
+  auto wheelName = [](const BodyModel::Wheel& wh) {
+    return std::string(wh.side ? "r" : "l") + (wh.y > 1 ? "f" : wh.y < -1 ? "r" : "m");
+  };
+  auto podName = [](const WorldOptions::Pod& pod) { return std::string(pod.forward ? "vertical" : "horizontal"); };
+  auto noDamping = [&](int t) {
+    BodyLockWrite lock(w->physics.GetBodyLockInterface(), w->things[t].id);
+    lock.GetBody().GetMotionProperties()->SetLinearDamping(0.0f);
+    lock.GetBody().GetMotionProperties()->SetAngularDamping(0.0f);
+    lock.GetBody().SetAllowSleeping(false);
+  };
+  // A cylinder (Jolt's are along y) turned onto its axle: x or y of its body
+  auto cylinder = [](double radius, double width, bool along_x) -> RefConst<Shape> {
+    return RotatedTranslatedShapeSettings(Vec3::sZero(), along_x ? Quat::sRotation(Vec3::sAxisZ(), float(PI / 2)) : Quat::sIdentity(),
+                                          new CylinderShapeSettings(float(width / 2 * IN), float(radius * IN), 0.002f))
+        .Create().Get();
+  };
+  // Detail 1: an omni wheel's rollers as one ring on its hub (the hub stops short of the floor), sliding along the axle
+  // against drag_n of the rollers' bushings
+  auto addRing = [&](int hub, const std::string& name, double radius, double width, bool along_x, double kg, double drag_n) {
+    RVec3 p;
+    Quat r;
+    bi.GetPositionAndRotation(w->things[hub].id, p, r);
+    int ring = addThing(name, K_WHEEL, cylinder(radius, width, along_x), p.GetX() / IN, p.GetY() / IN, p.GetZ() / IN, r, true, kg, 1.0, {}, L_ROBOT);
+    noDamping(ring);
+    w->things[ring].record = false;
+    Vec3 axle = along_x ? Vec3::sAxisX() : Vec3::sAxisY();
+    SliderConstraintSettings s;
+    s.mSpace = EConstraintSpace::WorldSpace;
+    s.mAutoDetectPoint = true;
+    s.SetSliderAxis(r * axle);
+    s.mLimitsMin = float(-0.25 * IN);
+    s.mLimitsMax = float(0.25 * IN);
+    s.mMaxFrictionForce = float(drag_n);
+    w->physics.AddConstraint(bi.CreateConstraint(&s, w->things[hub].id, w->things[ring].id));
+    w->rings.push_back({ring, hub, axle});
+  };
   if (wheeled) {
     // Drive wheels on their axles, each side's geared together
     std::vector<int> first(2, -1);
@@ -1316,26 +1383,16 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
       double r = wh.diameter / 2;
       bool rollers = b.detail >= 2 && wh.rollers > 0;
       double roller_r = rollers ? std::min(0.3, r / 4) : 0;
-      // A cylinder along the axle (robot x). With rollers, the hub stops short of the floor: they touch it
-      RefConst<Shape> disc = RotatedTranslatedShapeSettings(Vec3::sZero(), Quat::sRotation(Vec3::sAxisZ(), float(PI / 2)),
-                                                            new CylinderShapeSettings(float(wh.width / 2 * IN), float((r - 2 * roller_r) * IN), 0.002f))
-                                 .Create().Get();
+      // The hub: a cylinder along the axle (robot x), short of the floor - its rollers touch it
+      double hub_r = rollers ? r - 2 * roller_r : r - 0.3;
       RVec3 center = toWorld({wh.x, wh.y, wh.z});
-      char name[32];
-      std::snprintf(name, sizeof(name), "robot wheel %zu", i + 1);
-      double hub_kg = rollers ? wheel_kg * 0.7 : wheel_kg;
-      int t = addThing(name, K_WHEEL, disc, center.GetX() / IN, center.GetY() / IN, center.GetZ() / IN, start, true, hub_kg, 1.0, {}, L_ROBOT);
-      {
-        BodyLockWrite lock(w->physics.GetBodyLockInterface(), w->things[t].id);
-        lock.GetBody().GetMotionProperties()->SetLinearDamping(0.0f);
-        lock.GetBody().GetMotionProperties()->SetAngularDamping(0.0f);
-        lock.GetBody().SetAllowSleeping(false);
-      }
-      if (!rollers) {
-        w->omni[t] = Vec3::sAxisX();
-        w->omni_radius[t] = r;
-        w->omni_load[t] = w->robot_mass * G / b.wheels.size();
-      }
+      std::string label = wheelName(wh);
+      int t = addThing("robot wheel " + label, K_WHEEL, cylinder(hub_r, wh.width, true), center.GetX() / IN, center.GetY() / IN,
+                       center.GetZ() / IN, start, true, wheel_kg * 0.7, 1.0, {}, L_ROBOT);
+      noDamping(t);
+      w->wheel_nodes.push_back({"wheel_" + label, t});
+      // One row of rollers touches at a time: a ring half the wheel's width
+      if (!rollers) addRing(t, "robot rollers " + label, r, wh.width / 2, true, wheel_kg * 0.3, b.roller_drag * w->robot_mass * G / b.wheels.size());
       HingeConstraintSettings h;
       h.mSpace = EConstraintSpace::WorldSpace;
       h.mPoint1 = h.mPoint2 = center;
@@ -1351,9 +1408,11 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
         const World::WheelBody& lead = w->wheels[first[wh.side]];
         GearConstraintSettings g;
         g.mSpace = EConstraintSpace::WorldSpace;
+        // Jolt's gear: angle 1 = -ratio * angle 2, both its hinges' angles (about the same axis here). With the second
+        // axis reversed and ratio 1 its speed and angle parts disagreed, and the two wheels turned freely against each other
         g.mHingeAxis1 = arm_axis;
-        g.mHingeAxis2 = -arm_axis;
-        g.mRatio = 1;
+        g.mHingeAxis2 = arm_axis;
+        g.mRatio = -1;
         auto* gear = static_cast<GearConstraint*>(bi.CreateConstraint(&g, w->things[lead.thing].id, w->things[t].id));
         gear->SetConstraints(lead.axle, axle);
         w->physics.AddConstraint(gear);
@@ -1368,8 +1427,9 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
           Vec local{wh.x + row, wh.y + ring * std::sin(phi), wh.z - ring * std::cos(phi)};
           Quat tangent = start * Quat::sRotation(Vec3::sAxisX(), float(phi));  // Its axle (shape y) along the rim
           RVec3 at_world = toWorld(local);
-          std::snprintf(name, sizeof(name), "robot roller %zu.%d", i + 1, k + 1);
-          int rt = addThing(name, K_WHEEL, roller, at_world.GetX() / IN, at_world.GetY() / IN, at_world.GetZ() / IN, tangent, true, kg, 1.0, {}, L_ROBOT);
+          int rt = addThing("robot roller " + label + " " + std::to_string(k + 1), K_WHEEL, roller, at_world.GetX() / IN, at_world.GetY() / IN,
+                            at_world.GetZ() / IN, tangent, true, kg, 1.0, {}, L_ROBOT);
+          w->things[rt].record = false;
           {
             BodyLockWrite lock(w->physics.GetBodyLockInterface(), w->things[rt].id);
             lock.GetBody().SetAllowSleeping(false);
@@ -1379,13 +1439,14 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
           rh.mPoint1 = rh.mPoint2 = at_world;
           rh.mHingeAxis1 = rh.mHingeAxis2 = tangent * Vec3::sAxisY();
           rh.mNormalAxis1 = rh.mNormalAxis2 = tangent * Vec3::sAxisZ();
-          rh.mMaxFrictionTorque = 0.0005f;  // ESTIMATE: a roller's bushing
+          // A roller's bushing: the same drag rolling sideways as detail 1's ring, at the roller's radius
+          rh.mMaxFrictionTorque = float(b.roller_drag * w->robot_mass * G / b.wheels.size() * roller_r * IN);
           w->physics.AddConstraint(bi.CreateConstraint(&rh, w->things[t].id, w->things[rt].id));
         }
       }
     }
-    // Tracking wheels on sprung pods: hinged to the chassis arm_in ahead of the wheel (along the way it measures), a
-    // spring pulling the wheel down
+    // Tracking wheels (2 in omnis) on sprung pods: hinged to the chassis arm_in ahead of the wheel (along the way it
+    // measures), a spring pulling the wheel down
     for (const WorldOptions::Pod& pod : w->options.pods) {
       double r = pod.diameter / 2;
       Vec roll = pod.forward ? Vec{0, 1, 0} : Vec{1, 0, 0};
@@ -1394,19 +1455,16 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
       Vec middle{(wheel.x + hinge.x) / 2, (wheel.y + hinge.y) / 2, r};
       RefConst<Shape> bar = box(pod.forward ? 0.15 : b.pod_arm_in / 2, pod.forward ? b.pod_arm_in / 2 : 0.15, 0.15);
       RVec3 mw = toWorld(middle), ww = toWorld(wheel), hw = toWorld(hinge);
-      int arm = addThing("robot pod", K_ROBOT, bar, mw.GetX() / IN, mw.GetY() / IN, mw.GetZ() / IN, start, true, pod_kg / 2, 0.0, {}, L_ROBOT);
-      RefConst<Shape> disc = RotatedTranslatedShapeSettings(Vec3::sZero(), pod.forward ? Quat::sRotation(Vec3::sAxisZ(), float(PI / 2)) : Quat::sIdentity(),
-                                                            new CylinderShapeSettings(float(0.2 * IN), float(r * IN), 0.002f))
-                                 .Create().Get();
-      int wt = addThing("robot tracking wheel", K_WHEEL, disc, ww.GetX() / IN, ww.GetY() / IN, ww.GetZ() / IN, start, true, pod_kg / 2, 1.0, {}, L_ROBOT);
+      std::string label = podName(pod);
+      int arm = addThing("robot pod " + label, K_ROBOT, bar, mw.GetX() / IN, mw.GetY() / IN, mw.GetZ() / IN, start, true, pod_kg / 2, 0.0, {}, L_ROBOT);
+      int wt = addThing("robot tracker " + label, K_WHEEL, cylinder(r - 0.2, 0.4, pod.forward), ww.GetX() / IN, ww.GetY() / IN, ww.GetZ() / IN,
+                        start, true, pod_kg * 0.35, 1.0, {}, L_ROBOT);
       for (int t : {arm, wt}) {
         BodyLockWrite lock(w->physics.GetBodyLockInterface(), w->things[t].id);
         lock.GetBody().GetMotionProperties()->SetAngularDamping(0.0f);
         lock.GetBody().SetAllowSleeping(false);
       }
-      w->omni[wt] = axle_local;
-      w->omni_radius[wt] = r;
-      w->omni_load[wt] = b.pod_spring_lbf * LB * G;
+      addRing(wt, "robot tracker rollers " + label, r, 0.4, pod.forward, pod_kg * 0.15, b.roller_drag * b.pod_spring_lbf * LB * G);
       Vec3 axle = start * axle_local, across = start * (pod.forward ? Vec3::sAxisY() : Vec3::sAxisX());
       HingeConstraintSettings h;
       h.mSpace = EConstraintSpace::WorldSpace;
@@ -1422,6 +1480,27 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
       w->physics.AddConstraint(bi.CreateConstraint(&h, w->things[arm].id, w->things[wt].id));
       w->pods.push_back({arm, wt, hinge, wheel, roll, r, b.pod_spring_lbf * LB * G});
     }
+  } else {
+    // Detail 0: the wheels drawn on the chassis, turned by the drive model's wheels and tracking wheels
+    auto drawnWheel = [&](const std::string& name, Vec at, Vec3 roll_axis, double radius, int side) {
+      Thing t;
+      t.name = name;
+      t.kind = K_WHEEL;
+      t.simulated = false;
+      t.drawn = (int)w->drawn.size();
+      w->drawn.push_back({at, roll_axis, radius});
+      w->drawn_side.push_back(side);
+      w->things.push_back(t);
+      return (int)w->things.size() - 1;
+    };
+    for (const BodyModel::Wheel& wh : b.wheels) {
+      std::string label = wheelName(wh);
+      int t = drawnWheel("robot wheel " + label, {wh.x, wh.y, wh.z}, -Vec3::sAxisX(), wh.diameter / 2, wh.side);
+      w->wheel_nodes.push_back({"wheel_" + label, t});
+    }
+    for (const WorldOptions::Pod& pod : w->options.pods)
+      drawnWheel("robot tracker " + podName(pod), {pod.x, pod.y, pod.diameter / 2}, pod.forward ? -Vec3::sAxisX() : Vec3::sAxisY(),
+                 pod.diameter / 2, -1);
   }
   // Where the claw's pivot is after the arm swings by degrees from the CAD's pose
   auto clawPivotAfter = [&](double degrees) {
@@ -1496,8 +1575,21 @@ void pinLine(int t, Vec& bottom, Vec& axis) {
   axis = {a.GetX(), a.GetY(), a.GetZ()};
 }
 
+Quat chassisRotation();
+RVec3 robotToWorld(Vec p);
+
 void bodyPose(int t, double out[7]) {
   const Thing& thing = w->things[t];
+  if (thing.drawn >= 0) {
+    // A drawn wheel: on its axle on the chassis, turned as far as it's rolled
+    const World::DrawnWheel& d = w->drawn[thing.drawn];
+    Quat r = chassisRotation();
+    RVec3 p = robotToWorld(d.at);
+    Quat q = (r * Quat::sRotation(d.roll_axis, float(d.angle))).Normalized();
+    out[0] = p.GetX() / IN; out[1] = p.GetY() / IN; out[2] = p.GetZ() / IN;
+    out[3] = q.GetX(); out[4] = q.GetY(); out[5] = q.GetZ(); out[6] = q.GetW();
+    return;
+  }
   if (!thing.simulated) {
     // The middle stage: the chassis, raised half the carriage's height
     double chassis[7];
@@ -1617,22 +1709,6 @@ void step(double dt) {
     bi.AddForce(w->things[pod.arm].id, down, at_wheel);
     bi.AddForce(chassis, -down, at_wheel);
   }
-  // An omni wheel rolling sideways turns its rollers, which don't spin quite freely: a drag along its axle while it's on
-  // the floor, roller_drag of its share of the robot's weight (ESTIMATE: rollers on plastic bushings), smoothed near
-  // standing still so it doesn't chatter
-  for (auto& entry : w->omni) {
-    const Thing& wheel = w->things[entry.first];
-    RVec3 c = bi.GetCenterOfMassPosition(wheel.id);
-    Vec3 axis = bi.GetRotation(wheel.id) * entry.second;
-    Vec3 down = turn * Vec3(0, 0, -1);
-    double radius = w->omni_radius[entry.first] * IN;
-    RVec3 contact = c + down * float(radius);
-    if (contact.GetZ() > 0.004) continue;  // Off the floor (over 0.15 in)
-    double load = w->omni_load[entry.first];
-    double slide = bi.GetPointVelocity(wheel.id, contact).Dot(axis);
-    Vec3 drag = axis * float(-ROLLER_DRAG * load * std::clamp(slide / 0.02, -1.0, 1.0));
-    bi.AddForce(wheel.id, drag, contact);
-  }
   // A cascade lift: its rigging keeps the carriage as far up the middle stage as the middle stage is up the chassis
   if (w->mid_joint) {
     double gap = w->lift_joint->GetCurrentPosition() - w->mid_joint->GetCurrentPosition();
@@ -1645,6 +1721,14 @@ void step(double dt) {
   }
   w->physics.Update(float(dt), 1, w->temp.get(), w->jobs.get());
   w->now += dt;
+  // Each omni wheel's ring of rollers back around its hub (still sliding as it was: the next rollers take over)
+  for (const World::RollerRing& ring : w->rings) {
+    BodyID hub = w->things[ring.hub].id, id = w->things[ring.ring].id;
+    Vec3 axle = bi.GetRotation(hub) * ring.axle;
+    RVec3 p = bi.GetPosition(id);
+    float off = Vec3(p - bi.GetPosition(hub)).Dot(axle);
+    if (std::fabs(off) > 1e-6f) bi.SetPosition(id, p - axle * off, EActivation::DontActivate);
+  }
   // The wheels' turns on their axles
   turn = chassisRotation();
   Vec3 spin_chassis = bi.GetAngularVelocity(chassis);
@@ -1767,6 +1851,14 @@ void driveSide(int side, double wheel_torque_nm, double drag_nm) {
     bi.AddTorque(w->things[w->chassis].id, -torque);  // The motors push back on the chassis they're bolted to
     wheel.axle->SetMaxFrictionTorque(float(drag_nm / n));
   }
+}
+void rollDrawnWheels(int side, double inches) {
+  for (size_t k = 0; k < w->drawn.size(); k++)
+    if (w->drawn_side[k] == side) w->drawn[k].angle += inches / w->drawn[k].radius;
+}
+void rollDrawnTracker(int pod, double inches) {
+  for (size_t k = 0; k < w->drawn.size(); k++)
+    if (w->drawn_side[k] < 0 && pod-- == 0) { w->drawn[k].angle += inches / w->drawn[k].radius; return; }
 }
 void setTireGrip(double mu, std::function<double(double, double)> grip) {
   w->tire_mu = mu;
@@ -2014,6 +2106,7 @@ bool tryGrip() {
 const double JAW_CLOSE_S = 0.12;
 
 void setClawClosed(bool closed, double slow) {
+  if (closed == w->claw_open) event(w->now, closed ? "claw closed" : "claw open");
   w->claw_open = !closed;
   if (!closed) {
     w->closing_until = 0;
@@ -2106,11 +2199,14 @@ double rayFromRobot(Vec robot_point, double angle_deg, double max_in) {
 }
 
 void recordFrame(double t) {
-  if (w->frames.empty()) w->time_offset = w->now - t;  // Events are stamped on the physics clock
+  if (w->frames.empty()) {
+    w->time_offset = w->now - t;  // Events are stamped on the physics clock
+    if (w->claw >= 0) event(w->now, w->claw_open ? "claw open" : "claw closed");
+  }
   std::string frame = "[" + fmt(t, 3);
   for (size_t i = 0; i < w->things.size(); i++) {
     Thing& thing = w->things[i];
-    if (thing.is_static || thing.kind == K_WHEEL) continue;  // The wheels are drawn with the chassis (the CAD's)
+    if (thing.is_static || !thing.record) continue;
     double p[7];
     bodyPose((int)i, p);
     bool moved = !thing.recorded_once;
@@ -2184,6 +2280,7 @@ std::string json(const std::string& glb_base64) {
             : entry.first == "claw" ? w->claw : entry.first == "mid" ? w->mid : -1;
       if (t >= 0) map.push_back({entry.second, t});
     }
+    map.insert(map.end(), w->wheel_nodes.begin(), w->wheel_nodes.end());
     for (size_t k = 0; k < map.size(); k++) out += (k ? "," : "") + std::string("\"") + escape(map[k].first) + "\":" + std::to_string(map[k].second);
     out += "},\"hide\":[";
     for (size_t k = 0; k < w->body.cad_hide.size(); k++) out += (k ? "," : "") + std::string("\"") + escape(w->body.cad_hide[k]) + "\"";

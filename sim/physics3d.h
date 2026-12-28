@@ -57,6 +57,10 @@ void driveSide(int side, double wheel_torque_nm, double drag_nm);
 // How hard the tires grip the tiles: a friction coefficient, times grip(x, y) for the tile there (field inches)
 void setTireGrip(double mu, std::function<double(double, double)> grip);
 double podTravelIn(int pod);      // How far that tracking wheel has rolled since it was last asked (in, its way)
+// Detail 0: the drive model's wheels as drawn - how far that side's wheels, or that tracking wheel (podTravelIn's order),
+// rolled this step (in)
+void rollDrawnWheels(int side, double inches);
+void rollDrawnTracker(int pod, double inches);
 
 // Lift carriage (inches along its slider, + up) and the arm (degrees from the front stop)
 bool hasLift();

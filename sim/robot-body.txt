@@ -24,6 +24,25 @@ cad.body.arm = arm
 cad.body.claw = claw
 cad.min_part_in = 0.75             # smaller parts (screws, nuts) don't collide
 
+# How much of the robot is its own bodies (3D): 0 = the chassis on the drive model's fitted tire forces, 1 = each drive
+# wheel, tracking wheel pod and lift stage its own body, gripping the tiles through real contacts, 2 = 1 plus every omni
+# roller its own body. --detail N overrides it
+detail = 0
+# Drive wheels (detail 1+): x y z (robot frame, in: x right, y forward, z up), diameter, width, side, rollers.
+# Four 2.75 in omnis (the CAD's wheels), 36T motor gear : 48T wheel gear (rw-config.cpp)
+drive.wheel = -5.43  4.75 1.375 2.75 0.78 left 18
+drive.wheel = -5.43 -4.75 1.375 2.75 0.78 left 18
+drive.wheel =  5.43  4.75 1.375 2.75 0.78 right 18
+drive.wheel =  5.43 -4.75 1.375 2.75 0.78 right 18
+drive.ratio = 1.3333         # motor turns per wheel turn (48/36)
+drive.wheel_lb = 0.25        # GUESS: each wheel with its gear and axle
+drive.roller_drag = 0.1      # GUESS: an omni rolling sideways - its rollers' drag as a fraction of the weight on it
+drive.clearance_in = 0.25    # GUESS: chassis over the floor (the CAD's collision boxes are cut off here)
+# Tracking wheel pods (positions and sizes from rw-config.cpp; the CAD has no trackers)
+pod.spring_lbf = 1.5         # GUESS: how hard the rubber band holds the wheel down
+pod.arm_in = 2.0             # GUESS: hinge to axle
+pod.lb = 0.08                # GUESS: pod and wheel
+
 # Lift: string winch, liftMotors {18, -2} (11 W, 200 rpm), liftRotation 17.
 # From 60 runs of logs (Nov 28-30): 2.56 sensor degrees per motor degree.
 lift.motors = 18 2
