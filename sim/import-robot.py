@@ -16,14 +16,16 @@ the node of the deepest, then last, line that matches it; unlisted parts are the
     <body> = <part>          mid, front, arm or claw: that part and everything under it
     joint <body> = x y z     where that body turns: the body node's origin, where import-cad.py and the simulator put
                              its hinge
-    wheel <name> = <part>    a drive wheel (wheel_lf, wheel_lr, wheel_rf, wheel_rr): its own node, origin on its axle
-                             (the middle of its rollers), x along the axle
+    wheel = <part>           a drive wheel: its own node wheel_<l|r><f|r> by where it is (robot-body.txt's cad.forward,
+                             cad.up, cad.origin), origin on its axle (the middle of its rollers), axes the robot's
     rollers = <name>         parts whose name starts with this, inside a wheel, are its rollers: nodes
                              roller_<lf|lr|rf|rr>_<k>, k = 1.. around the rim from straight down toward the front (the
-                             simulator's numbering), origin at the roller's middle, y along its axle, z toward the hub
+                             simulator's numbering), origin at the roller's middle, x the robot's right, y along its
+                             axle, z toward the hub
     node <name> <parent> = <part>   a part that moves on its parent (a body or another node): its own node
     at <name> = x y z        that node's origin: where it turns
     point <name> <parent> = x y z   an empty node on <parent>: where a cylinder's rod end is pinned
+    screen <point> = w h     the replay draws the brain's screen there (w x h mm), facing the CAD's +x, up its +z
     jaw <name> = degrees     closing the claw turns that node this much about the CAD's up axis
     cylinder <name> = <rod> <point>  a pneumatic cylinder pinned at its origin: the replay aims it at <point> and
                              slides its <rod> node along it to reach the point
@@ -31,6 +33,9 @@ the node of the deepest, then last, line that matches it; unlisted parts are the
                                    (first match; others --keep)
     finish <finish> = <regex>      how the replay draws parts whose path matches (first match; others by name and
                                    color): aluminum, anodized, steel, chrome, bronze, plastic, nylon, rubber, delrin
+    plate <name> <parent> <finish> = x|y <at> | y|x <from> <to> | z <from> <to> | thick <mm> | arch <u> <z> <r> ...
+                             a flat sheet the CAD lacks (on the robot in the photos), round cutouts eaten from below
+    sleeve <name> <parent> <finish> = radius <mm> | x y z | x y z ...   a cable sleeve through those points
     hide = <part>            leave it out (field parts in the assembly, stray screws)
 --deflection (mm) and --angle (radians) set how finely curved faces are cut into triangles. Parts under --min-part
 inches are left out of the drawing. --cache keeps the cut STEP (it takes minutes) for the next run.
@@ -58,14 +63,18 @@ FINISHES = {
     "bronze": (None, 1.0, 0.38),
     "plastic": (None, 0.0, 0.45),                  # molded ABS / nylon: gears, sprockets, motor cases
     "nylon": (None, 0.0, 0.62),                    # black and white spacers, washers
-    "rubber": ([0.16, 0.16, 0.17], 0.0, 0.82),     # omni rollers: dark gray anti-static rubber
+    "rubber": ([0.035, 0.035, 0.038], 0.0, 0.8),   # omni rollers: charcoal anti-static rubber (the photos)
     "delrin": (None, 0.0, 0.4),                    # acetal plates and gussets
+    "silver": ([0.70, 0.71, 0.73], 1.0, 0.4),      # bare aluminum even where the CAD colors it black (the photos)
+    "polycarbonate": ([0.80, 0.80, 0.78], 0.0, 0.5),   # white polycarbonate sheet, matte
+    "darkgear": ([0.035, 0.012, 0.012], 0.0, 0.5),     # drive gears: black with a dark red cast
+    "braided": ([0.016, 0.016, 0.018], 0.0, 0.78),     # braided cable sleeve
 }
 
 
 def read_parts(path):
     cfg = {"assign": [], "joints": {}, "hide": [], "keep": [], "finish": [], "wheels": {}, "rollers": None,
-           "nodes": {}, "at": {}, "points": {}, "anim": {}}
+           "nodes": {}, "at": {}, "points": {}, "anim": {}, "added": []}
     for number, raw in enumerate(open(path), 1):
         line = raw.split("#", 1)[0].strip()
         if not line:
@@ -86,9 +95,10 @@ def read_parts(path):
             cfg["hide"].append(value.split("/"))
         elif key in BODIES:
             cfg["assign"].append((value.split("/"), key))
-        elif words[0] == "wheel" and len(words) == 2:
-            cfg["wheels"][words[1]] = True
-            cfg["assign"].append((value.split("/"), words[1]))
+        elif key == "wheel":
+            name = f"wheel{len(cfg['wheels']) + 1}"  # named by where it is once its axle is known
+            cfg["wheels"][name] = True
+            cfg["assign"].append((value.split("/"), name))
         elif key == "rollers":
             cfg["rollers"] = value
         elif words[0] == "node" and len(words) == 3:
@@ -98,11 +108,31 @@ def read_parts(path):
             cfg["at"][words[1]] = numbers(3)
         elif words[0] == "point" and len(words) == 3:
             cfg["points"][words[1]] = (words[2], numbers(3))
+        elif words[0] == "screen" and len(words) == 2:
+            w, h = numbers(2)
+            cfg["anim"][words[1]] = {"kind": "screen", "w": w / 1000, "h": h / 1000}
         elif words[0] == "jaw" and len(words) == 2:
             cfg["anim"][words[1]] = {"kind": "jaw", "close_deg": numbers(1)[0]}
         elif words[0] == "cylinder" and len(words) == 2:
             rod, point = value.split()
             cfg["anim"][words[1]] = {"kind": "cylinder", "rod": rod, "point": point}
+        elif words[0] in ("plate", "sleeve") and len(words) == 4 and words[3] in FINISHES:
+            fields = [f.split() for f in value.split("|")]
+            a = {"kind": words[0], "parent": words[2], "finish": words[3], "arches": [], "points": []}
+            for f in fields:
+                if words[0] == "plate" and f[0] in "xyz" and len(f) == 2 and "axis" not in a:
+                    a["axis"], a["offset"] = f[0], float(f[1])
+                elif words[0] == "plate" and f[0] in "xyz" and len(f) == 3:
+                    a[f[0]] = (float(f[1]), float(f[2]))
+                elif f[0] in ("thick", "radius") and len(f) == 2:
+                    a[f[0]] = float(f[1])
+                elif f[0] == "arch" and len(f) == 4:
+                    a["arches"].append([float(v) for v in f[1:]])
+                elif words[0] == "sleeve" and len(f) == 3:
+                    a["points"].append([float(v) for v in f])
+                else:
+                    sys.exit(f"{path}:{number}: can't read '{' '.join(f)}'")
+            cfg["added"].append((words[1], a))
         elif words[0] == "keep" and len(words) == 2:
             cfg["keep"].append((re.compile(value), float(words[1])))
         elif words[0] == "finish" and len(words) == 2 and words[1] in FINISHES:
@@ -113,8 +143,11 @@ def read_parts(path):
     for name, parent in list(cfg["nodes"].items()) + [(n, p) for n, (p, _) in cfg["points"].items()]:
         if parent not in known:
             sys.exit(f"{path}: '{name}' is on '{parent}', which is no body, wheel or node")
+    for name, a in cfg["added"]:
+        if a["parent"] not in known:
+            sys.exit(f"{path}: '{name}' is on '{a['parent']}', which is no body, wheel or node")
     for name, a in cfg["anim"].items():
-        if name not in cfg["nodes"]:
+        if name not in cfg["nodes"] and not (a["kind"] == "screen" and name in cfg["points"]):
             sys.exit(f"{path}: '{name}' moves but has no 'node {name} <parent> = <part>' line")
         if a["kind"] == "cylinder" and (a["rod"] not in cfg["nodes"] or a["point"] not in cfg["points"]):
             sys.exit(f"{path}: cylinder '{name}' needs a node '{a['rod']}' and a point '{a['point']}'")
@@ -195,6 +228,89 @@ def simplify(pos, tris, keep):
     if target < len(t):
         points, t = fast_simplification.simplify(points.astype(np.float64), t.astype(np.int32), target_count=target)
     return points.astype(np.float32), t
+
+
+def robot_axes():
+    """The robot's right, forward and up axes and its origin in the CAD (meters), from robot-body.txt's cad.* lines."""
+    settings = {}
+    for raw in open(os.path.join(HERE, "robot-body.txt")):
+        line = raw.split("#", 1)[0]
+        if "=" in line:
+            k, v = (t.strip() for t in line.split("=", 1))
+            settings[k] = v
+
+    def axis(text):
+        v = np.zeros(3)
+        v["xyz".index(text.lstrip("+-").lower())] = -1.0 if text.startswith("-") else 1.0
+        return v
+    forward, up = axis(settings.get("cad.forward", "+y")), axis(settings.get("cad.up", "+z"))
+    scale = {"m": 1.0, "mm": 0.001, "in": 0.0254}[settings.get("cad.units", "m")]
+    origin = np.array([float(v) for v in settings.get("cad.origin", "0 0 0").split()]) * scale
+    return np.cross(forward, up), forward, up, origin
+
+
+def plate_mesh(a):
+    """A flat sheet (mm): normal to a["axis"] at a["offset"], spanning the other horizontal axis and z, `thick` thick,
+    with round cutouts (arch u z r) eaten into it from below. Returned in meters."""
+    axis = "xyz".index(a["axis"])
+    u_axis = [k for k in (0, 1) if k != axis][0]
+    u0, u1 = a["xyz"[u_axis]]
+    z0, z1 = a["z"]
+    us = np.unique(np.concatenate([np.linspace(u0, u1, 160)] + [np.clip(np.linspace(c - r, c + r, 40), u0, u1)
+                                                                  for c, _, r in a["arches"]]))
+    bottom = np.full(len(us), z0)
+    for c, zc, r in a["arches"]:
+        inside = np.abs(us - c) < r
+        bottom[inside] = np.maximum(bottom[inside], zc + np.sqrt(r * r - (us[inside] - c) ** 2))
+    pos, tris = [], []
+    t = a.get("thick", 1.6)
+    for i in range(len(us) - 1):
+        if bottom[i] >= z1 or bottom[i + 1] >= z1:
+            continue
+        base = len(pos)
+        for side in (-t / 2, t / 2):  # a box per slice: 8 corners
+            for u, zb in ((us[i], bottom[i]), (us[i + 1], bottom[i + 1])):
+                for z in (zb, z1):
+                    p = [0.0, 0.0, z]
+                    p[axis], p[u_axis] = a["offset"] + side, u
+                    pos.append(p)
+        # corners: side(0/1)*4 + u(0/1)*2 + z(0/1)
+        for q in ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)):
+            tris += [[base + q[0], base + q[1], base + q[2]], [base + q[0], base + q[2], base + q[3]]]
+    return np.array(pos) / 1000, np.array(tris)
+
+
+def sleeve_mesh(a):
+    """A tube (mm) of `radius` through the points (a Catmull-Rom curve). Returned in meters."""
+    p = np.array(a["points"], dtype=np.float64)
+    p = np.vstack([2 * p[0] - p[1], p, 2 * p[-1] - p[-2]])
+    curve = []
+    for i in range(1, len(p) - 2):
+        for s in np.linspace(0, 1, 24, endpoint=False):
+            p0, p1, p2, p3 = p[i - 1:i + 3]
+            curve.append(0.5 * ((2 * p1) + (-p0 + p2) * s + (2 * p0 - 5 * p1 + 4 * p2 - p3) * s * s +
+                                (-p0 + 3 * p1 - 3 * p2 + p3) * s ** 3))
+    curve.append(p[-2])
+    curve = np.array(curve)
+    ring, r = 10, a.get("radius", 8)
+    pos, tris = [], []
+    normal = None
+    for i, c in enumerate(curve):
+        tangent = curve[min(i + 1, len(curve) - 1)] - curve[max(i - 1, 0)]
+        tangent /= np.linalg.norm(tangent)
+        if normal is None:
+            normal = np.cross(tangent, [0, 0, 1.0]) if abs(tangent[2]) < 0.9 else np.cross(tangent, [1.0, 0, 0])
+        normal = normal - tangent * (normal @ tangent)  # carried along the curve without twisting
+        normal /= np.linalg.norm(normal)
+        binormal = np.cross(tangent, normal)
+        for k in range(ring):
+            ang = 2 * math.pi * k / ring
+            pos.append(c + r * (math.cos(ang) * normal + math.sin(ang) * binormal))
+        if i:
+            for k in range(ring):
+                a0, a1 = (i - 1) * ring + k, (i - 1) * ring + (k + 1) % ring
+                tris += [[a0, a1, a1 + ring], [a0, a1 + ring, a0 + ring]]
+    return np.array(pos) / 1000, np.array(tris)
 
 
 def matches(path, spec):
@@ -294,6 +410,8 @@ def main():
     for mesh, world, path, owner, roller in instances:
         if roller:
             roller_points.setdefault(roller, []).append(world_points(mesh, world))
+    right, forward, up, origin = robot_axes()
+    wheel_name = {}  # wheel1.. -> wheel_lf.. by where its axle is on the robot
     for wheel in cfg["wheels"]:
         mine = [(key, np.concatenate(v)) for key, v in roller_points.items() if key[0] == wheel]
         if not mine:
@@ -301,29 +419,37 @@ def main():
         centers = [(p.min(0) + p.max(0)) / 2 for _, p in mine]
         axle = np.mean(centers, axis=0)
         ring = np.concatenate([p for _, p in mine])
-        radius = float(np.hypot(ring[:, 1] - axle[1], ring[:, 2] - axle[2]).max())
-        out_nodes[wheel] = {"parent": None, "frame": translation(axle), "extras": {"kind": "wheel", "radius": radius}}
+        radial = (ring - axle) - np.outer((ring - axle) @ right, right)
+        radius = float(np.sqrt((radial * radial).sum(1)).max())
+        at = axle - origin
+        name = f"wheel_{'l' if at @ right < 0 else 'r'}{'f' if at @ forward > 0 else 'r'}"
+        if name in wheel_name.values():
+            sys.exit(f"{args.parts}: two wheels at {name}")
+        wheel_name[wheel] = name
+        frame = translation(axle)
+        frame[:3, 0], frame[:3, 1], frame[:3, 2] = right, forward, up  # x along the axle, as the simulator's wheels
+        out_nodes[name] = {"parent": None, "frame": frame, "extras": {"kind": "wheel", "radius": radius}}
         count = len(mine)
         step = 2 * math.pi / count
         taken = set()
         for (key, pts), c in zip(mine, centers):
             r = c - axle
-            r[0] = 0
-            phi = math.atan2(r[1], -r[2]) % (2 * math.pi)  # from straight down, toward the front (+y)
+            r -= right * (r @ right)
+            phi = math.atan2(r @ forward, -(r @ up)) % (2 * math.pi)  # from straight down, toward the front
             k = int(phi // step) % count + 1  # the simulator puts roller k at k steps from straight down
             if k in taken:
                 sys.exit(f"{args.parts}: wheel '{wheel}': two rollers at the same place on the rim")
             taken.add(k)
             out_r = r / np.linalg.norm(r)
-            x = np.array([1.0, 0, 0])
+            x = right
             y = np.cross(x, out_r)
             frame = np.eye(4)
             frame[:3, 0], frame[:3, 1], frame[:3, 2], frame[:3, 3] = x, y, -out_r, c
             d = pts - c
             along = d @ y
             roller_radius = float(np.sqrt(np.maximum((d * d).sum(1) - along * along, 0)).max())
-            name = f"roller_{wheel.split('_', 1)[1]}_{k}"
-            out_nodes[name] = {"parent": wheel, "frame": frame, "extras": {"kind": "roller", "radius": roller_radius}}
+            name = f"roller_{wheel_name[wheel].split('_', 1)[1]}_{k}"
+            out_nodes[name] = {"parent": wheel_name[wheel], "frame": frame, "extras": {"kind": "roller", "radius": roller_radius}}
             roller_node[key] = name
     for name, parent in cfg["nodes"].items():
         at = np.array(cfg["at"].get(name, [0, 0, 0])) / 1000
@@ -332,6 +458,8 @@ def main():
             out_nodes[name]["extras"] = dict(cfg["anim"][name])
     for name, (parent, at) in cfg["points"].items():
         out_nodes[name] = {"parent": parent, "frame": translation(np.array(at) / 1000)}
+        if name in cfg["anim"]:
+            out_nodes[name]["extras"] = dict(cfg["anim"][name])
     for name, n in out_nodes.items():  # nodes before their children
         depth, p = 0, n["parent"]
         while p:
@@ -356,13 +484,13 @@ def main():
     def material(index, finish):
         key = (json.dumps(gltf["materials"][index], sort_keys=True) if index is not None else "none", finish)
         if key not in materials:
-            m = dict(gltf["materials"][index]) if index is not None else {}
+            m = dict(gltf["materials"][index]) if index is not None else {"doubleSided": True}
             m.pop("name", None)
             if finish:
                 color, metal, rough = FINISHES[finish]
                 pbr = dict(m.get("pbrMetallicRoughness", {}))
                 base = pbr.get("baseColorFactor", [1, 1, 1, 1])
-                if metal > 0 and max(base[:3]) < 0.06:  # metal the CAD colors black: anodized
+                if finish != "silver" and metal > 0 and max(base[:3]) < 0.06:  # metal the CAD colors black: anodized
                     finish, color, metal, rough = "anodized", *FINISHES["anodized"]
                 if color:
                     base = color + [base[3]]
@@ -420,7 +548,7 @@ def main():
         return name
 
     for m, world, path, owner, roller in instances:
-        name = roller_node[roller] if roller else owner
+        name = roller_node[roller] if roller else wheel_name.get(owner, owner)
         full = "/".join(path)
         keep = next((k for rx, k in cfg["keep"] if rx.search(full)), args.keep)
         finish = next((f for rx, f in cfg["finish"] if rx.search(full)), None)
@@ -431,6 +559,21 @@ def main():
         out["nodes"].append({"name": label, "mesh": index, "matrix": rel.T.reshape(-1).tolist()})
         out["nodes"][node_index[name]]["children"].append(len(out["nodes"]) - 1)
         triangles[top(name)] = triangles.get(top(name), 0) + count
+    # Parts the photos show and the CAD doesn't have
+    for name, a in cfg["added"]:
+        pos, tris = (plate_mesh if a["kind"] == "plate" else sleeve_mesh)(a)
+        frame = out_nodes[a["parent"]]["frame"]
+        pos = ((pos - frame[:3, 3]) @ frame[:3, :3]).astype(np.float32)
+        idx = np.ascontiguousarray(tris.reshape(-1), dtype=np.uint32)
+        out["accessors"].append({"bufferView": add_view(pos, 34962), "componentType": 5126, "count": int(len(pos)),
+                                 "type": "VEC3", "min": pos.min(0).tolist(), "max": pos.max(0).tolist()})
+        out["accessors"].append({"bufferView": add_view(idx, 34963), "count": int(len(idx)), "type": "SCALAR",
+                                 "componentType": 5125})
+        out["meshes"].append({"primitives": [{"attributes": {"POSITION": len(out["accessors"]) - 2},
+                                              "indices": len(out["accessors"]) - 1, "material": material(None, a["finish"])}]})
+        out["nodes"].append({"name": f"{name} (from the photos)", "mesh": len(out["meshes"]) - 1})
+        out["nodes"][node_index[a["parent"]]]["children"].append(len(out["nodes"]) - 1)
+        triangles[top(a["parent"])] = triangles.get(top(a["parent"]), 0) + len(tris)
     for n in out["nodes"]:
         if not n.get("children"):
             n.pop("children", None)

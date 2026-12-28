@@ -953,6 +953,8 @@ import { OrbitControls } from 'three-orbit';
 const R = window.replay, W = window.SIM && window.SIM.world3d;
 
 function start() {
+  // Redraw flags (the render loop below): declared first, since R.onGhost calls back at once when the ghost is ready
+  let dirty = true, shadowsDirty = true;
   const S = R.S, half = window.SIM.half || 70.2;
   const stage = document.getElementById('stage'), tip = document.getElementById('tip');
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -1188,13 +1190,13 @@ function start() {
     o.quaternion.set(p[3], p[4], p[5], p[6]);
   }
   // Live driving (sim/drive.html via sim/serve.py): the bodies posed as the simulator streams them, one frame's
-  // entries [id, x, y, z, qx, qy, qz, qw]
-  R.livePoses = entries => {
+  // entries [id, x, y, z, qx, qy, qz, qw]; t on the clock of SIM.world3d.events (the jaws follow the claw events)
+  R.livePoses = (entries, t) => {
     for (const e of entries) {
       const group = objects.get(e[0]);
       if (group && group.matrixAutoUpdate !== false) setPose(group, e.slice(1));
     }
-    if (animateRobot) animateRobot();   // the cylinders follow the arm and claw (no time: nothing else to replay)
+    if (animateRobot) animateRobot(t);   // jaws and cylinders (no frames live: wheels spin with their bodies)
     dirty = shadowsDirty = true;
   };
 
@@ -1207,7 +1209,7 @@ function start() {
   }
 
   // Camera modes
-  let mode = 'overview', tween = null, dirty = true;
+  let mode = 'overview', tween = null;
   const Z = new THREE.Vector3(0, 0, 1);
   const follow = { pos: new THREE.Vector3(), heading: 0, offset: new THREE.Vector3() };
   const buttons = document.querySelectorAll('[data-cam]');
@@ -1337,8 +1339,7 @@ function start() {
     dirty = true;
   }
 
-  // Render only when something changed; redraw the shadows only when something in the scene moved
-  let shadowsDirty = true;
+  // Render only when something changed (dirty); redraw the shadows only when something in the scene moved
   const lastPos = new THREE.Vector3(), lastQuat = new THREE.Quaternion();
   let lastTs = 0;
   function loop(ts) {
@@ -1555,11 +1556,78 @@ function start() {
       group.add(proxy);
       pickables.push(proxy);
     }
+    for (const p of pieces.values()) if (p.extras.kind === 'screen' && p.obj) p.obj.add(brainScreen(p.extras.w * unit, p.extras.h * unit));
+    addTrackingWheels();
     animateRobot = robotAnimation(pieces, nodeBody, unit);
     animateRobot(lastT);
     dirty = shadowsDirty = true;
     window.robotModelStats = { triangles, pieces: pieces.size, ms: Math.round(performance.now() - t0) };
     console.info('Robot CAD model:', window.robotModelStats);
+  }
+
+  // The V5 brain's screen as the team's program shows it (the photos): a lit panel facing the node's +x, up its +z
+  function brainScreen(w, h) {
+    const c = document.createElement('canvas');
+    c.width = 480;
+    c.height = 272;
+    const g = c.getContext('2d');
+    g.fillStyle = '#14163a';
+    g.fillRect(0, 0, 480, 272);
+    g.fillStyle = '#2a3fd0';
+    g.fillRect(0, 0, 480, 30);
+    g.fillStyle = '#e8ecff';
+    g.font = 'bold 18px monospace';
+    g.fillText('917x_base', 8, 21);
+    g.fillText('RW', 440, 21);
+    g.font = '16px monospace';
+    g.fillText('Auton: Skills', 10, 54);
+    g.font = '13px monospace';
+    g.fillText('x  -0.0  y  -0.0  h  -0.3     arm  0.0', 10, 74);
+    g.fillText('lift -0.2  lift rpm  0.0  R 0.0 0.0 0.0', 10, 92);
+    g.fillText('drive W  L  0.0  0.0  0.0', 10, 110);
+    const buttons = [['Skills', 10, 122, true], ['SAWP', 168, 122], ['Tuning Test', 326, 122], ['Odom Test', 10, 160],
+      ['Path Example', 168, 160], ['Profiled Example', 326, 160], ['Drive Calibration', 10, 198]];
+    g.font = '15px monospace';
+    for (const [label, x, y, on] of buttons) {
+      if (on) { g.fillStyle = '#2f6b3a'; g.fillRect(x, y, 146, 32); }
+      g.strokeStyle = '#d8dcf0';
+      g.lineWidth = 2;
+      g.strokeRect(x, y, 146, 32);
+      g.fillStyle = '#e8ecff';
+      g.fillText(label, x + 8, y + 21);
+    }
+    const texture = new THREE.CanvasTexture(c);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
+    screen.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)));
+    return screen;
+  }
+
+  // Tracking wheels (2 in omnis, not in the CAD): black hub, two rows of light gray rollers, on the replay's tracker
+  // bodies ("robot tracker vertical" turns about its x, "horizontal" about its y)
+  function addTrackingWheels() {
+    const hubMat = new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.5 });
+    const rollerMat = new THREE.MeshStandardMaterial({ color: 0x9a9b9d, roughness: 0.7 });
+    const hub = new THREE.CylinderGeometry(0.72, 0.72, 0.42, 28);
+    const roller = new THREE.CapsuleGeometry(0.17, 0.3, 4, 10);
+    for (const b of W.bodies) {
+      const m = /^robot tracker (vertical|horizontal)$/.exec(b.name);
+      if (!m || !objects.has(b.id)) continue;
+      const wheel = new THREE.Group();
+      const h = new THREE.Mesh(hub, hubMat);
+      h.rotation.z = Math.PI / 2;   // the cylinder along x
+      wheel.add(h);
+      for (let k = 0; k < 16; k++) {
+        const a = 2 * Math.PI * k / 16, r = new THREE.Mesh(roller, rollerMat);
+        r.position.set(k % 2 ? 0.11 : -0.11, 0.83 * Math.sin(a), -0.83 * Math.cos(a));
+        r.rotation.x = a;   // its axle along the rim
+        wheel.add(r);
+      }
+      if (m[1] === 'horizontal') wheel.rotation.z = Math.PI / 2;   // its axle along y
+      for (const o of wheel.children) o.castShadow = o.receiveShadow = true;
+      objects.get(b.id).add(wheel);
+    }
   }
 
   // How the robot's moving pieces move at time t:
@@ -1655,14 +1723,20 @@ function start() {
     }
     const lerp = (arr, f, alpha) => f < 0 ? arr[0] : f + 1 < nf ? arr[f] + (arr[f + 1] - arr[f]) * alpha : arr[nf - 1];
 
-    // Claw: closed from each event on
+    // Claw: closed from each event on (live driving appends events as they happen)
     const clawEvents = [];
-    for (const [t, text] of W.events || []) {
-      const m = /^claw (open|closed|grabbed)/.exec(text);
-      if (m) clawEvents.push([t, m[1] !== 'open']);
-    }
-    clawEvents.sort((a, b) => a[0] - b[0]);
+    let eventsSeen = -1;
     function clawClosed(t) {   // 0 open .. 1 closed
+      const events = W.events || [];
+      if (events.length !== eventsSeen) {
+        eventsSeen = events.length;
+        clawEvents.length = 0;
+        for (const [te, text] of events) {
+          const m = /^claw (open|closed|grabbed)/.exec(text);
+          if (m) clawEvents.push([te, m[1] !== 'open']);
+        }
+        clawEvents.sort((a, b) => a[0] - b[0]);
+      }
       let state = 0, from = 0, at = -Infinity;
       for (const [te, closed] of clawEvents) {
         if (te > t) break;

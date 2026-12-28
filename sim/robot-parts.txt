@@ -20,11 +20,11 @@ claw = Claw:1
 joint arm = 174.5 165 291        # the arm's pivot standoff
 joint claw = 174.5 317.5 138.5   # the wrist's pivot screws
 
-# Drive wheels (the CAD's "Left drive" is the robot's right side), each with its 48T gear, and their rollers
-wheel wheel_lf = Right drive and braces:1/2.75 omni assembly (2):1
-wheel wheel_lr = Right drive and braces:1/2.75 omni assembly (3):1
-wheel wheel_rf = Left drive and braces:1/2.75 omni assembly:1
-wheel wheel_rr = Left drive and braces:1/2.75 omni assembly (1):1
+# Drive wheels, each with its 48T gear, and their rollers (named wheel_lf.. by where they are on the robot)
+wheel = Right drive and braces:1/2.75 omni assembly (2):1
+wheel = Right drive and braces:1/2.75 omni assembly (3):1
+wheel = Left drive and braces:1/2.75 omni assembly:1
+wheel = Left drive and braces:1/2.75 omni assembly (1):1
 rollers = 276-8106-002
 
 # Claw jaws: each turns on a vertical screw at its back; the jaw cylinder across the claw pushes their back ends apart
@@ -59,6 +59,17 @@ at tilt_rod_l = 145.6 228.05 227.9
 point tilt_end_l claw = 145.6 315.6 125.55
 cylinder tilt_cyl_l = tilt_rod_l tilt_end_l
 
+# On the robot in the photos, not in the CAD: low white polycarbonate skirts along the sides (cut out around the
+# wheels) and across the intake end, and the braided cable sleeve looping out beside the brain
+plate skirt_l base polycarbonate = x 0.3 | y -6.3 336.5 | z -34 -17 | thick 1.6 | arch 298.45 -2.95 40 | arch 57.15 -2.95 40
+plate skirt_r base polycarbonate = x 348.5 | y -6.3 336.5 | z -34 -17 | thick 1.6 | arch 298.45 -2.95 40 | arch 57.15 -2.95 40
+plate skirt_b base polycarbonate = y -8 | x 0.3 348.5 | z -34 -17 | thick 1.6 | arch 174.5 -38 55
+sleeve cable_sleeve base braided = radius 9 | 290 195 255 | 360 135 300 | 398 45 230 | 390 -15 125 | 335 -15 50 | 300 30 40
+
+# The brain's screen (the display glass of the CAD's V5 Brain), lit as the team's program shows it
+point brain_screen base = 316.6 119.8 92.4
+screen brain_screen = 100 64
+
 hide = Field parts:1                                        # the field tile, cup and pin the CAD shows
 hide = 3rd override superclean/0.750 Torx (Star) Screw (8-32, Steel):1   # stray, above the robot
 hide = 3rd override superclean/Washer, 0.0625 (Teflon):1                 # with it
@@ -80,7 +91,10 @@ finish aluminum = [Cc]ylinder body
 finish bronze = Bronze\)
 finish nylon = [Nn]ylon|Teflon|[Ss]pacer|[Ww]asher, 0.0625|1-16 washer|1-64 washer|thrust washer
 finish steel = [Ss]crew|Nylock|nylock|Keps|[Nn]ut \(|[Ss]haft|Steel|[Cc]ollar|Shoulder
+finish silver = Lifts:1/.*C-Chan|Rotating arm \(1\):1/.*L-channel   # the photos: bare aluminum lift and arm
+finish darkgear = drive and braces:1/.*([Gg]ear|OVERMOLD|276-75)     # the photos: black drive gears
 finish plastic = Motor|Brain
 finish aluminum = Standoff|standoff|C-Chan|U-Chan|Angle|L-channel|channel|[Pp]late
-finish delrin = Delrin|Acetal|[Jj]aw|superclean/=>\[|updates:1/=>\[   # white acetal sheets, gussets and jaws
+finish polycarbonate = Acetal|[Jj]aw:1/=>|superclean/=>\[|updates:1/=>\[   # white sheets and jaws
+finish delrin = Delrin
 finish plastic = [Oo]mni|[Gg]ear|[Ss]procket|pinion|[Ss]ensor|Insert|Bearing|Retainer|flap|[Cc]hain|roller|wheel
