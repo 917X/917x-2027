@@ -76,6 +76,23 @@ void setSelectorInfo(void (*write)(char* text, int size), int line) {
 }
 
 /*
+ * selectAuton
+ * 917X addition, not part of RW-Template: picks a routine by its name, like tapping its button.
+ * Call it after startAutonSelector() and the selector starts on that routine at every boot,
+ * instead of the one the SD card remembers from last time.
+ * - name: The name the routine was added with. A name that wasn't added changes nothing.
+ */
+void selectAuton(const char* name) {
+  for (int i = 0; i < auton_count; i++) {
+    if (strcmp(name, auton_names[i]) == 0) {
+      selected_auton = i;
+      return;
+    }
+  }
+  printf("selectAuton: no auton named \"%s\" was added, so the selection stays as it was\n", name);
+}
+
+/*
  * getSelectedAuton
  * Returns the index of the selected routine (0 = the first one added).
  */

@@ -257,6 +257,8 @@ void runPreAutonomous() {
   setSelectorInfo(driveWattsInfo, 2);               // under it, the watts of each drive motor
   setSelectorInfo(motorTempInfo, 3);                // under that, the temperature of every drive, lift and arm motor
   startAutonSelector();
+  // The default: every boot starts on Skills V2, whatever was picked last time. Tap another routine to run that one
+  selectAuton("Skills V2");
 
   telemetry.start();  // after everything it reads: the devices and subsystems above
 
