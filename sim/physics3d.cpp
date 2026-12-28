@@ -226,6 +226,7 @@ struct World {
   int held = -1;  // things index of the held pin
   // Hinge angles only go -180..180 and the arm swings further, so its joints count from the middle of its swing
   double arm_mid_deg = 0, claw_tilt = 0;
+  double claw_tilt_sign = 1;  // Its jaws turning down (claw.tilt_*_deg +) is this way round the arm's axis
   Vec arm_pivot, claw_pivot;
   double grip_box[6] = {-1.0, 1.0, 6.0, 9.6, 5.0, 10.0};  // Claw frame at the CAD pose: x, y, z ranges
   Vec claw_sensor = {0, 5.3, 7.5};
@@ -1884,17 +1885,21 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
   auto armTurn = [&](double degrees) { return Quat::sRotation(arm_axis, float((degrees - w->body.arm.cad_angle) * PI / 180)); };
   // Where the claw's pivot is with the arm at degrees from the front stop
   auto clawPivotAfter = [&](double degrees) { return pivot + armTurn(degrees) * Vec3(toWorld(w->claw_pivot) - pivot); };
-  // Puts the arm at degrees from the front stop. The claw is pinned to the arm's end, turned against it only by its
-  // tilt cylinders: with them where the CAD has them (extended), it turns with the arm as one piece
-  auto placeArm = [&](double degrees) {
+  // Puts the arm at degrees from the front stop. A chain keeps the claw level wherever the arm is (its pivot's sprocket
+  // fixed to the carriage, 1:1 to the claw's): turned claw.yaw about the vertical through its pivot from the CAD's facing,
+  // then tilt degrees jaws-down by its tilt cylinders
+  Quat claw_rest = start * Quat::sRotation(Vec3::sAxisZ(), float(w->body.claw.yaw_deg * PI / 180));
+  w->claw_tilt_sign = (claw_rest * Vec3::sAxisX()).Dot(arm_axis) > 0 ? 1 : -1;
+  auto placeArm = [&](double degrees, double tilt) {
     Quat turn = armTurn(degrees);
-    RVec3 origin = pivot + turn * Vec3(toWorld({0, 0, 0}) - pivot);
-    bi.SetPositionAndRotation(w->things[w->arm].id, origin, turn * start, EActivation::Activate);
-    if (w->claw >= 0) bi.SetPositionAndRotation(w->things[w->claw].id, origin, turn * start, EActivation::Activate);
+    bi.SetPositionAndRotation(w->things[w->arm].id, pivot + turn * Vec3(toWorld({0, 0, 0}) - pivot), turn * start, EActivation::Activate);
+    if (w->claw < 0) return;
+    Quat r = Quat::sRotation(arm_axis, float(w->claw_tilt_sign * tilt * PI / 180)) * claw_rest;
+    bi.SetPositionAndRotation(w->things[w->claw].id, clawPivotAfter(degrees) - r * toV(w->claw_pivot), r, EActivation::Activate);
   };
   w->arm_mid_deg = w->body.arm.back_stop / 2;
   if (w->arm >= 0) {
-    placeArm(w->arm_mid_deg);
+    placeArm(w->arm_mid_deg, 0);
     HingeConstraintSettings s;
     s.mSpace = EConstraintSpace::WorldSpace;
     s.mPoint1 = s.mPoint2 = toWorld(w->arm_pivot);
@@ -1912,9 +1917,7 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     s.mPoint1 = s.mPoint2 = clawPivotAfter(w->arm_mid_deg);
     s.mHingeAxis1 = s.mHingeAxis2 = arm_axis;
     s.mNormalAxis1 = s.mNormalAxis2 = normal;
-    // The tilt cylinders: a stiff push either way (the CAD sweep: the claw is free from 128 deg nose-down to 56 nose-up)
-    s.mLimitsMin = float(-56 * PI / 180);
-    s.mLimitsMax = float(128 * PI / 180);
+    // The leveling chain and the tilt cylinders: a stiff hold on the claw's angle
     s.mMotorSettings = MotorSettings(25.0f, 1.0f);
     s.mMotorSettings.SetTorqueLimit(30.0f);
     w->claw_joint = static_cast<HingeConstraint*>(bi.CreateConstraint(&s, w->things[w->arm >= 0 ? w->arm : w->chassis].id, w->things[w->claw].id));
@@ -1962,15 +1965,8 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     w->physics.AddConstraint(w->toggler_joint);
   }
   // The arm starts where the body model says, the claw turned as its tilt port off has it
-  if (w->arm >= 0) placeArm(w->body.arm.start_angle);
   w->claw_tilt = w->body.claw.tilt_off_deg;
-  if (w->claw_joint) {
-    RVec3 wrist = clawPivotAfter(w->body.arm.start_angle), p;
-    Quat r, tilt = Quat::sRotation(arm_axis, float(w->claw_tilt * PI / 180));
-    bi.GetPositionAndRotation(w->things[w->claw].id, p, r);
-    bi.SetPositionAndRotation(w->things[w->claw].id, wrist + tilt * Vec3(p - wrist), tilt * r, EActivation::Activate);
-    w->claw_joint->SetTargetAngle(float(w->claw_tilt * PI / 180));
-  }
+  if (w->arm >= 0) placeArm(w->body.arm.start_angle, w->claw_tilt);
   // A preload: a pin standing in the middle of the jaws, held there: they're shut while the grip port is off, as when
   // the robot's turned on
   if (w->body.claw.preload && w->claw >= 0 && w->pin_shape) {
@@ -2203,8 +2199,9 @@ void step(double dt) {
   double yaw = std::atan2(f.GetX(), f.GetY());
   w->heading += std::remainder(yaw - w->last_yaw, 2 * PI);
   w->last_yaw = yaw;
-  // The claw's tilt cylinders turn it against the arm
-  if (w->claw_joint) w->claw_joint->SetTargetAngle(float(w->claw_tilt * PI / 180));
+  // The claw keeps level, turned back by however far the arm has turned from the middle of its swing, and tilted
+  if (w->claw_joint && w->arm_joint)
+    w->claw_joint->SetTargetAngle(float(-w->arm_joint->GetCurrentAngle() + w->claw_tilt_sign * w->claw_tilt * PI / 180));
   clawStep();
   if (w->options.game_objects && w->now >= w->next_loader_check) {
     serviceLoaders();

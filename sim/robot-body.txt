@@ -88,16 +88,16 @@ lift.time_constant_s = 0.08      # flat model only
 # Arm: pivotMotors {11, -15} (5.5 W), 12T pinions on the arm's 36T gears (the CAD). Angles in arm degrees from the
 # front stop, where the program starts it and homing zeroes it (lift.hpp); + swings the claw up over the intake end and
 # over the top to the back. The CAD has the arm 45 degrees down toward the back, its wrist 8.48 in from the pivot
-# (y +0.50, z 12.94). The CAD's sweep (cad-measurements.md 5): from that pose the arm swings free over the top for 266
-# degrees, to the jaws on the intake end's sheet - the front stop, the arm ~41 degrees down over the intake (the user's
-# annotated photo; = PIVOT_MAX_ANGLE 800 motor degrees / 3); back from the CAD's pose, the claw's cross-channel
-# reaches the back sheet 18.5 degrees on
+# (y +0.50, z 12.94). The front stop has the arm ~61 degrees down over the intake (the user: 20 degrees under where the
+# CAD's rigid claw would reach the intake's sheet, cad-measurements.md 5): the CAD's pose 286 degrees on. Back from the
+# CAD's pose, 18.5 degrees on, the claw reaches the back sheet (the CAD's sweep). PIVOT_MAX_ANGLE (800 motor degrees,
+# 266.7) stops short of the CAD's pose
 arm.motors = 11 15
 arm.motor_watts = 5.5
 arm.ratio = 3.0              # motor degrees per arm degree: 12T:36T
-arm.back_stop = 284.5        # the claw on the back sheet (the CAD's sweep)
+arm.back_stop = 304.5        # the claw on the back sheet (the CAD's sweep)
 arm.start_angle = 0          # on the front stop: "0 is where the arm is when the program starts" (lift.hpp)
-arm.cad_angle = 266          # the CAD's pose
+arm.cad_angle = 286          # the CAD's pose
 arm.friction = 0.04          # GUESS
 arm.level_angle = 0          # flat model only
 arm.load = 0.15              # flat model only
@@ -123,17 +123,17 @@ toggler.motor_inertia = 1e-4 # ESTIMATE: kg m2 at a 5.5 W motor's shaft (a ~10 g
 # lower face past its axle, push it the other way from the flap's root and jam it at the top of its slot
 toggler.flap_extend_in = -0.15
 
-# Claw (3D): pistons and sensor, positions in the robot frame at the CAD's pose (inches: x right, y forward, z up). The
-# claw is pinned to the arm's end and turns with it, turned against it only by its two tilt cylinders (25 mm stroke,
-# on a 13.1 mm lever; cad-measurements.md 5). As the CAD has them (extended) its jaws point straight down with the arm on
-# its front stop: the angled claw (port H on - from the start, the B matchload). Off it's flat and open outward there,
-# low (the user's annotated photo; the UP matchload): the cylinders retracted 17.8 mm, 86 degrees nose-down from the
-# CAD's pose
+# Claw (3D): pistons and sensor, positions in the robot frame at the CAD's pose (inches: x right, y forward, z up). A
+# chain keeps the claw level wherever the arm is (the user; the CAD lacks it - its sprockets 1:1, the claw flat at every
+# arm angle), jaws open outward, turned claw.yaw from the CAD's facing. Its two tilt cylinders (25 mm stroke on a
+# 13.1 mm lever, cad-measurements.md 5) turn it from there: port H on (from the start, the B matchload) leaves it flat;
+# off (the UP matchload) retracts them 17.8 mm, its jaws 86 degrees down (the full stroke would pass dead centre)
+claw.yaw = 180
 claw.grip_port = G           # clawPiston: on = open
 claw.open_value = 1
 claw.tilt_port = H           # clawPivotPiston
-claw.tilt_off_deg = 86
 claw.tilt_on_deg = 0
+claw.tilt_off_deg = 86
 claw.sensor = 12             # clawDistance
 claw.preload = 1             # the match preload starts in the jaws
 claw.grip_box = -1.0 1.0 -9.8 -6.0 5.0 8.0  # between the jaws (from the CAD)

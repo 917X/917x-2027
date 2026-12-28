@@ -47,9 +47,9 @@ struct ClawModel {
   char grip_port = 0;         // 'A'-'H', 0 = none
   bool open_value = true;     // The port's value that opens it
   char tilt_port = 0;
-  // How far its tilt cylinders turn it against the arm from the CAD's pose (degrees, + = its nose down there), with
-  // the tilt port off and on
+  // How far its tilt cylinders turn it from level (degrees, + = its jaws down), with the tilt port off and on
   double tilt_off_deg = 0, tilt_on_deg = 0;
+  double yaw_deg = 0;  // Level, it's turned this far about the vertical through its pivot from the CAD's facing
   int32_t sensor_port = 0;    // Its distance sensor
   bool preload = false;       // A pin starts in the jaws
   bool has_grip_box = false, has_sensor_pos = false;
@@ -195,6 +195,7 @@ inline bool loadBodyModel(const char* path, BodyModel& b) {
       else if (k == "tilt_port") b.claw.tilt_port = port();
       else if (k == "tilt_off_deg") b.claw.tilt_off_deg = v;
       else if (k == "tilt_on_deg") b.claw.tilt_on_deg = v;
+      else if (k == "yaw") b.claw.yaw_deg = v;
       else if (k == "preload") b.claw.preload = v != 0;
       else if (k == "sensor") b.claw.sensor_port = (int32_t)v;
       else if (k == "grip_box") b.claw.has_grip_box = numbers(b.claw.grip_box, 6);
