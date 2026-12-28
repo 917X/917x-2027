@@ -30,6 +30,7 @@ struct MechanismModel {
   // ARM: degrees of motor per degree of arm, its stops (arm degrees, 0 = the front stop), where it's level and
   // pointing forward, and where it starts
   double ratio = 1, back_stop = 180, level_angle = 0, start_angle = 180;
+  double cad_angle = 0;  // ARM: where the CAD has it (arm degrees from the front stop)
   // 3D WINCH: inches the carriage rises per sensor degree
   double in_per_sensor_deg = 0.0075;
 };
@@ -45,6 +46,8 @@ struct ClawModel {
   bool has_grip_box = false, has_sensor_pos = false;
   double grip_box[6] = {0};   // x min, x max, y min, y max, z min, z max: a pin through here can be grabbed
   double sensor_pos[3] = {0};
+  double sensor_dir[3] = {0, 1, 0};  // the way the sensor looks (robot frame at the CAD's pose)
+  double yaw_deg = 0;  // the claw on the robot is turned this far about the vertical through its pivot from the CAD's
 };
 
 struct BodyModel {
@@ -166,6 +169,8 @@ inline bool loadBodyModel(const char* path, BodyModel& b) {
       else if (k == "sensor") b.claw.sensor_port = (int32_t)v;
       else if (k == "grip_box") b.claw.has_grip_box = numbers(b.claw.grip_box, 6);
       else if (k == "sensor_pos") b.claw.has_sensor_pos = numbers(b.claw.sensor_pos, 3);
+      else if (k == "sensor_dir") numbers(b.claw.sensor_dir, 3);
+      else if (k == "yaw") b.claw.yaw_deg = v;
       else known = false;
       if (!known) std::fprintf(stderr, "%s:%d: unknown setting \"%s\" (skipped)\n", path, number, name);
       continue;
@@ -213,6 +218,7 @@ inline bool loadBodyModel(const char* path, BodyModel& b) {
     else if (key == "back_stop") m->back_stop = v;
     else if (key == "level_angle") m->level_angle = v;
     else if (key == "start_angle") m->start_angle = v;
+    else if (key == "cad_angle") m->cad_angle = v;
     else if (key == "in_per_sensor_deg") m->in_per_sensor_deg = v;
     else known = false;
     if (!known) std::fprintf(stderr, "%s:%d: unknown setting \"%s\" (skipped)\n", path, number, name);

@@ -1534,19 +1534,18 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
       drawnWheel("robot tracker " + podName(pod), {pod.x, pod.y, pod.diameter / 2}, pod.forward ? -Vec3::sAxisX() : Vec3::sAxisY(),
                  pod.diameter / 2, -1);
   }
-  // Where the claw's pivot is after the arm swings by degrees from the CAD's pose
-  auto clawPivotAfter = [&](double degrees) {
-    Quat turn = Quat::sRotation(arm_axis, float(degrees * PI / 180));
-    return pivot + turn * Vec3(toWorld(w->claw_pivot) - pivot);
-  };
-  // Puts the arm at degrees from the front stop (the CAD's pose), the claw level at its end
+  // The arm at degrees from the front stop: turned this far from the CAD's pose (arm.cad_angle)
+  auto armTurn = [&](double degrees) { return Quat::sRotation(arm_axis, float((degrees - w->body.arm.cad_angle) * PI / 180)); };
+  // Where the claw's pivot is with the arm at degrees from the front stop
+  auto clawPivotAfter = [&](double degrees) { return pivot + armTurn(degrees) * Vec3(toWorld(w->claw_pivot) - pivot); };
+  // Puts the arm at degrees from the front stop, the claw level at its end: turned claw.yaw about the vertical through
+  // its pivot from the CAD's facing
+  Quat claw_rest = start * Quat::sRotation(Vec3::sAxisZ(), float(w->body.claw.yaw_deg * PI / 180));
   auto placeArm = [&](double degrees) {
-    Quat turn = Quat::sRotation(arm_axis, float(degrees * PI / 180));
+    Quat turn = armTurn(degrees);
     bi.SetPositionAndRotation(w->things[w->arm].id, pivot + turn * Vec3(toWorld({0, 0, 0}) - pivot), turn * start, EActivation::Activate);
-    if (w->claw >= 0) {
-      RVec3 shift = clawPivotAfter(degrees) - toWorld(w->claw_pivot);
-      bi.SetPositionAndRotation(w->things[w->claw].id, toWorld({0, 0, 0}) + Vec3(shift), start, EActivation::Activate);
-    }
+    if (w->claw >= 0)
+      bi.SetPositionAndRotation(w->things[w->claw].id, clawPivotAfter(degrees) - claw_rest * toV(w->claw_pivot), claw_rest, EActivation::Activate);
   };
   w->arm_mid_deg = w->body.arm.back_stop / 2;
   if (w->arm >= 0) {
@@ -2221,7 +2220,8 @@ double clawRangeIn(double max_in) {
   RVec3 cp;
   Quat cr;
   w->physics.GetBodyInterface().GetPositionAndRotation(w->things[w->claw].id, cp, cr);
-  return beamIn(cp + cr * toV(w->claw_sensor), cr * Vec3::sAxisY(), max_in, w->claw);
+  const double* d = w->body.claw.sensor_dir;
+  return beamIn(cp + cr * toV(w->claw_sensor), cr * Vec3(float(d[0]), float(d[1]), float(d[2])).Normalized(), max_in, w->claw);
 }
 
 double rayFromRobot(Vec robot_point, double angle_deg, double max_in) {
