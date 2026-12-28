@@ -1,5 +1,6 @@
-# Which parts of the robot's STEP move with which simulated body (import-robot.py). Unlisted parts are the base
-# (chassis). A part is its name in the assembly, or the end of its path when the name isn't unique.
+# Which parts of the robot's STEP move with which simulated body, and which move on their own in the replay
+# (import-robot.py). Unlisted parts are the base (chassis). A part is its name in the assembly, or the end of its path
+# when the name isn't unique. Positions in the STEP's mm (x right, y forward, z up).
 
 # Lift: each cascade side has a fixed upright (31), a middle stage (29) and the inner stage (27) the arm rides on
 mid = Right cascade lift:1/29 - 2x C-Chan:1
@@ -19,7 +20,67 @@ claw = Claw:1
 joint arm = 174.5 165 291        # the arm's pivot standoff
 joint claw = 174.5 317.5 138.5   # the wrist's pivot screws
 
+# Drive wheels (the CAD's "Left drive" is the robot's right side), each with its 48T gear, and their rollers
+wheel wheel_lf = Right drive and braces:1/2.75 omni assembly (2):1
+wheel wheel_lr = Right drive and braces:1/2.75 omni assembly (3):1
+wheel wheel_rf = Left drive and braces:1/2.75 omni assembly:1
+wheel wheel_rr = Left drive and braces:1/2.75 omni assembly (1):1
+rollers = 276-8106-002
+
+# Claw jaws: each turns on a vertical screw at its back; the jaw cylinder across the claw pushes their back ends apart
+# (extended = open, the CAD's pose). The cylinder's body is pinned to the left jaw, its rod to the right jaw
+node jaw_l claw = Claw:1/Left jaw:1
+at jaw_l = 129.95 335.25 135
+jaw jaw_l = -15
+node jaw_r claw = Claw:1/Right jaw:1
+at jaw_r = 218.85 335.25 135
+jaw jaw_r = 15
+node jaw_cyl jaw_l = Claw:1/Jaw cylinder:1
+at jaw_cyl = 106.95 348.35 151.7
+node jaw_rod jaw_cyl = Claw:1/Jaw cylinder:1/Jaw piston rod:1
+node jaw_rod jaw_cyl = Claw:1/Jaw rod collar:1
+at jaw_rod = 106.95 348.35 151.7
+point jaw_rod_end jaw_r = 241.85 347.85 151.7
+cylinder jaw_cyl = jaw_rod jaw_rod_end
+
+# Wrist tilt: two cylinders pinned to the arm, their rods to the claw below the wrist pivot
+node tilt_cyl_r arm = Arm claw and differential updates:1/Claw tilt cylinder:1
+at tilt_cyl_r = 203.2 228.05 227.9
+node tilt_rod_r tilt_cyl_r = Claw tilt cylinder:1/Piston rod:1
+node tilt_rod_r tilt_cyl_r = Arm claw and differential updates:1/Piston rod collar:1
+at tilt_rod_r = 203.2 228.05 227.9
+point tilt_end_r claw = 203.2 315.6 125.55
+cylinder tilt_cyl_r = tilt_rod_r tilt_end_r
+node tilt_cyl_l arm = Rotating arm (1):1/Opposite wrist tilt cylinder:1
+at tilt_cyl_l = 145.6 228.05 227.9
+node tilt_rod_l tilt_cyl_l = Opposite wrist tilt cylinder:1/Opposite wrist piston rod:1
+node tilt_rod_l tilt_cyl_l = Rotating arm (1):1/Opposite wrist rod collar:1
+at tilt_rod_l = 145.6 228.05 227.9
+point tilt_end_l claw = 145.6 315.6 125.55
+cylinder tilt_cyl_l = tilt_rod_l tilt_end_l
+
 hide = Field parts:1                                        # the field tile, cup and pin the CAD shows
 hide = 3rd override superclean/0.750 Torx (Star) Screw (8-32, Steel):1   # stray, above the robot
 hide = 3rd override superclean/Washer, 0.0625 (Teflon):1                 # with it
 hide = Claw:1/0.750 Torx (Star) Screw (8-32, Steel):2      # stray, behind the robot
+
+# Triangles where they show: the channels' square holes and the rollers keep their shape, the motors, brain and
+# chains (boxy or busy, mostly hidden) give theirs up
+keep 0.2 = 276-8106-002
+keep 0.06 = 276-8106-001
+keep 1 = C-Chan|U-Chan|Angle|L-channel|channel
+keep 0.04 = Motor|Brain
+keep 0.08 = [Cc]hain
+keep 1 = [Jj]aw|[Cc]ylinder|[Pp]iston
+
+# Finishes (first match): the real parts' materials
+finish rubber = 276-8106-002                              # omni rollers
+finish chrome = [Pp]iston rod
+finish aluminum = [Cc]ylinder body
+finish bronze = Bronze\)
+finish nylon = [Nn]ylon|Teflon|[Ss]pacer|[Ww]asher, 0.0625|1-16 washer|1-64 washer|thrust washer
+finish steel = [Ss]crew|Nylock|nylock|Keps|[Nn]ut \(|[Ss]haft|Steel|[Cc]ollar|Shoulder
+finish plastic = Motor|Brain
+finish aluminum = Standoff|standoff|C-Chan|U-Chan|Angle|L-channel|channel|[Pp]late
+finish delrin = Delrin|Acetal|[Jj]aw|superclean/=>\[|updates:1/=>\[   # white acetal sheets, gussets and jaws
+finish plastic = [Oo]mni|[Gg]ear|[Ss]procket|pinion|[Ss]ensor|Insert|Bearing|Retainer|flap|[Cc]hain|roller|wheel

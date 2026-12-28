@@ -1194,6 +1194,7 @@ function start() {
       const group = objects.get(e[0]);
       if (group && group.matrixAutoUpdate !== false) setPose(group, e.slice(1));
     }
+    if (animateRobot) animateRobot();   // the cylinders follow the arm and claw (no time: nothing else to replay)
     dirty = shadowsDirty = true;
   };
 
@@ -1370,8 +1371,12 @@ function start() {
     }
   }
 
+  let animateRobot = null;   // set once the robot CAD is loaded: wheels, rollers, jaws, cylinders at time t
+  let lastT = 0;
   R.onDraw((t, i) => {
+    lastT = t;
     applyFrames(t);
+    if (animateRobot) animateRobot(t);
     trueNow.geometry.setDrawRange(0, i + 1);
     beliefNow.geometry.setDrawRange(0, i + 1);
     updateOverlays(t, i);
@@ -1430,6 +1435,9 @@ function start() {
     });
   }
 
+  // The robot CAD (import-robot.py's robot.glb): a node per simulated body and per part that moves on its own -
+  // drive wheels and their rollers, claw jaws, pneumatic cylinders and their rods. Each such node becomes a "piece"
+  // (an Object3D, its parts merged per material); pieces of a body sit in that body's group, posed by the frames.
   async function loadRobotModel(model) {
     const t0 = performance.now();
     const { GLTFLoader } = await import('three-gltf');
@@ -1439,23 +1447,45 @@ function start() {
     const json = gltf.parser.json, associations = gltf.parser.associations;
     const hide = new Set(model.hide || []), nodeBody = model.nodeBody || {};
     const cadToRobot = new THREE.Matrix4().fromArray(model.cadToRobot);
+    const unit = new THREE.Vector3().setFromMatrixColumn(cadToRobot, 0).length();   // CAD units -> inches
     gltf.scene.updateMatrixWorld(true);
+    const bodyById = new Map(W.bodies.map(b => [b.id, b]));
+    const poseMatrix = p => new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), new THREE.Quaternion(p[3], p[4], p[5], p[6]), new THREE.Vector3(1, 1, 1));
+    // A body's frame in the robot frame at the CAD's pose: the robot frame itself for the chassis, lift stages, arm and
+    // claw (the simulator builds them so); for other bodies (wheels) where it was at the first frame, from the chassis
+    const chassisPose0 = bodyById.get(W.robotId) && poseMatrix(bodyById.get(W.robotId).pose).invert();
+    const classic = new Set(['chassis', 'mid', 'carriage', 'arm', 'claw'].map(n => W.bodies.find(b => b.name === 'robot ' + n)?.id));
+    const bodyFrames = new Map();
+    function bodyFrame(id) {
+      if (!bodyFrames.has(id))
+        bodyFrames.set(id, classic.has(id) || !chassisPose0 ? new THREE.Matrix4() : chassisPose0.clone().multiply(poseMatrix(bodyById.get(id).pose)));
+      return bodyFrames.get(id);
+    }
 
-    // Each node belongs to the body of its nearest listed ancestor-or-self (unlisted: the body of "base").
-    // Meshes are merged per body and material, with cadToRobot * (node world matrix in the CAD) baked in.
-    const batches = new Map();   // body id -> Map(material -> [mesh, ...])
+    // Pieces: CAD nodes without a mesh (import-robot.py's structure); meshes belong to the nearest one above them
+    const pieces = new Map();    // name -> piece
     const votes = new Map();     // material -> { metal, plastic, rubber }: triangles of parts whose names say so
-    (function walk(o, body, part) {
+    const v = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+    function rigid(o) {   // the node's frame in the robot frame (inches), without the CAD's scale
+      const m = new THREE.Matrix4().multiplyMatrices(cadToRobot, o.matrixWorld);
+      m.decompose(v, q, sc);
+      return new THREE.Matrix4().compose(v, q, new THREE.Vector3(1, 1, 1));
+    }
+    (function walk(o, body, piece, part) {
       const a = associations.get(o);
-      const name = a && a.nodes !== undefined ? json.nodes[a.nodes].name : undefined;
+      const node = a && a.nodes !== undefined ? json.nodes[a.nodes] : undefined;
+      const name = node ? node.name : undefined;
       if (name !== undefined && hide.has(name)) return;
       if (name !== undefined && Object.hasOwn(nodeBody, name)) body = nodeBody[name];
-      if (name) part = name;
+      if (!piece || (node && node.mesh === undefined)) {
+        const p = { name: name || '', body, parent: piece, frame: rigid(o), extras: o.userData || {}, batches: new Map(), children: [] };
+        pieces.set(p.name, p);
+        if (piece) piece.children.push(p);
+        piece = p;
+      } else if (name) part = name;
       if (o.isMesh && objects.has(body)) {
-        if (!batches.has(body)) batches.set(body, new Map());
-        const byMaterial = batches.get(body);
-        if (!byMaterial.has(o.material)) byMaterial.set(o.material, []);
-        byMaterial.get(o.material).push(o);
+        if (!piece.batches.has(o.material)) piece.batches.set(o.material, []);
+        piece.batches.get(o.material).push(o);
         const kind = partMaterial(part || '');
         if (kind) {
           if (!votes.has(o.material)) votes.set(o.material, { metal: 0, plastic: 0, rubber: 0 });
@@ -1463,35 +1493,36 @@ function start() {
           votes.get(o.material)[kind] += g.index ? g.index.count : g.attributes.position.count;
         }
       }
-      for (const c of o.children) walk(c, body, part);
-    })(gltf.scene, nodeBody.base ?? W.robotId, '');
-    // glTF's default is bare metal (metalness 1, roughness 1): give each material the finish of the parts that use it
-    for (const mat of new Set([...batches.values()].flatMap(m => [...m.keys()]))) robotFinish(mat, votes.get(mat));
+      for (const c of o.children) walk(c, body, piece, part);
+    })(gltf.scene, nodeBody.base ?? W.robotId, null, '');
+    // Materials: import-robot.py's finishes as they are; others (an older robot.glb) from the names of their parts
+    for (const p of pieces.values()) for (const mat of p.batches.keys()) if (!mat.userData.finish) robotFinish(mat, votes.get(mat));
 
-    const M = new THREE.Matrix4(), N = new THREE.Matrix3(), v = new THREE.Vector3();
+    // Build: each piece's parts merged per material in its frame, with normals creased like the field's
+    const M = new THREE.Matrix4(), inv = new THREE.Matrix4();
     let triangles = 0;
-    for (const [id, byMaterial] of batches) {
-      await new Promise(r => setTimeout(r));   // keep the page responsive between bodies
-      const group = objects.get(id), box = new THREE.Box3();
-      for (const [mat, meshes] of byMaterial) {
-        let nv = 0, ni = 0, flat = false;
-        for (const m of meshes) {
-          const g = m.geometry;
-          // No normals (import-robot.py's simplified parts): shaded flat, so their edges stay sharp
-          if (!g.attributes.normal) { g.computeVertexNormals(); flat = true; }
-          nv += g.attributes.position.count;
-          ni += g.index ? g.index.count : g.attributes.position.count;
-        }
-        const pos = new Float32Array(3 * nv), nor = new Float32Array(3 * nv), index = new Uint32Array(ni);
+    const boxes = new Map();   // body id -> its parts' box in the body group's frame
+    for (const p of pieces.values()) {
+      if (!objects.has(p.body)) continue;
+      await new Promise(r => setTimeout(r));   // keep the page responsive
+      const top = !p.parent || p.parent.body !== p.body;
+      p.obj = new THREE.Group();
+      p.obj.name = p.name;
+      p.inBody = new THREE.Matrix4().copy(bodyFrame(p.body)).invert().multiply(p.frame);   // its frame in the body's group
+      (top ? p.inBody : new THREE.Matrix4().copy(p.parent.frame).invert().multiply(p.frame)).decompose(p.obj.position, p.obj.quaternion, sc);
+      p.rest = p.obj.quaternion.clone();
+      p.restPos = p.obj.position.clone();
+      (top ? objects.get(p.body) : p.parent.obj).add(p.obj);
+      inv.copy(p.frame).invert();
+      for (const [mat, meshes] of p.batches) {
+        let ni = 0;
+        for (const m of meshes) ni += m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count;
+        const positions = [], index = new Uint32Array(ni);
         let ov = 0, oi = 0;
         for (const m of meshes) {
-          const g = m.geometry, P = g.attributes.position, Nr = g.attributes.normal;
-          M.multiplyMatrices(cadToRobot, m.matrixWorld);
-          N.getNormalMatrix(M);
-          for (let i = 0; i < P.count; i++) {
-            v.fromBufferAttribute(P, i).applyMatrix4(M).toArray(pos, 3 * (ov + i));
-            v.fromBufferAttribute(Nr, i).applyMatrix3(N).normalize().toArray(nor, 3 * (ov + i));
-          }
+          const g = m.geometry, P = g.attributes.position;
+          M.multiplyMatrices(cadToRobot, m.matrixWorld).premultiply(inv);
+          for (let i = 0; i < P.count; i++) positions.push(...v.fromBufferAttribute(P, i).applyMatrix4(M).toArray());
           const flip = M.determinant() < 0, n = g.index ? g.index.count : P.count;
           for (let i = 0; i < n; i += 3) {
             const a = g.index ? g.index.getX(i) : i, b = g.index ? g.index.getX(i + 1) : i + 1, c = g.index ? g.index.getX(i + 2) : i + 2;
@@ -1502,32 +1533,182 @@ function start() {
           ov += P.count;
           oi += n;
         }
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-        geometry.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-        geometry.setIndex(new THREE.BufferAttribute(index, 1));
+        const geometry = buildGeometry({ positions: Float32Array.from(positions), indices: index });
         geometry.computeBoundingBox();
-        geometry.computeBoundingSphere();
-        box.union(geometry.boundingBox);
-        if (flat) { mat.flatShading = true; mat.needsUpdate = true; }
+        if (!boxes.has(p.body)) boxes.set(p.body, new THREE.Box3());
+        boxes.get(p.body).union(geometry.boundingBox.clone().applyMatrix4(p.inBody));
         const mesh = new THREE.Mesh(geometry, mat);
         mesh.castShadow = mesh.receiveShadow = true;
-        group.add(mesh);
+        p.obj.add(mesh);
         triangles += ni / 3;
       }
-      // The CAD replaces the body's parts; hovering uses an invisible box (raycasting the CAD itself is too slow)
+    }
+    // The CAD replaces each body's parts; hovering uses an invisible box (raycasting the CAD itself is too slow)
+    for (const [id, box] of boxes) {
+      const group = objects.get(id);
       for (const c of group.children) if (c.userData.part) c.visible = false;
       for (let i = pickables.length - 1; i >= 0; i--) if (pickables[i].parent === group) pickables.splice(i, 1);
       const proxy = new THREE.Mesh(new THREE.BoxGeometry(...box.getSize(v).toArray()), new THREE.MeshBasicMaterial());
       proxy.position.copy(box.getCenter(v));
       proxy.visible = false;
-      proxy.userData.body = W.bodies.find(b => b.id === id);
+      proxy.userData.body = bodyById.get(id);
       group.add(proxy);
       pickables.push(proxy);
     }
+    animateRobot = robotAnimation(pieces, nodeBody, unit);
+    animateRobot(lastT);
     dirty = shadowsDirty = true;
-    window.robotModelStats = { triangles, ms: Math.round(performance.now() - t0) };
+    window.robotModelStats = { triangles, pieces: pieces.size, ms: Math.round(performance.now() - t0) };
     console.info('Robot CAD model:', window.robotModelStats);
+  }
+
+  // How the robot's moving pieces move at time t:
+  //  - wheels: with their own bodies when the replay has them (the frames spin them); otherwise turned on the chassis
+  //    by how far their axle rolled along the ground
+  //  - rollers: from their own bodies' turn against the wheel's when the replay has them; otherwise the roller under
+  //    each row of a wheel turns by how far the wheel slid along its axle, the others keep their turn
+  //  - jaws: closed or open from the replay's "claw open" / "claw closed" events, taking a pneumatic's 0.12 s
+  //  - cylinders: aimed at their rod end's pin, the rod sliding out to reach it
+  function robotAnimation(pieces, nodeBody, unit) {
+    const nf = frameT.length, list = [...pieces.values()];
+    const hasBody = p => Object.hasOwn(nodeBody, p.name) && objects.has(nodeBody[p.name]) && tracks.has(nodeBody[p.name]);
+    const trackOf = id => tracks.get(id);
+    function poseAt(tr, f, out) {   // a track's pose at frame f: [x y z qx qy qz qw]
+      const k = lastAtOrBefore(tr.f, f);
+      const a = k >= 0 ? tr.p.subarray(7 * k, 7 * k + 7) : tr.base;
+      for (let i = 0; i < 7; i++) out[i] = a[i];
+      return out;
+    }
+    const chassis = trackOf(W.robotId);
+    const wheels = list.filter(p => p.extras.kind === 'wheel' && p.obj);
+    const Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), V = new THREE.Vector3(), V2 = new THREE.Vector3();
+    const X = new THREE.Vector3(1, 0, 0), Yax = new THREE.Vector3(0, 1, 0), ZAX = new THREE.Vector3(0, 0, 1);
+    const pose = new Float64Array(7), pose2 = new Float64Array(7);
+    const wheelAnims = [];
+    for (const w of wheels) {
+      const own = hasBody(w), wtr = own ? trackOf(nodeBody[w.name]) : chassis;
+      if (!wtr) continue;
+      const radius = (w.extras.radius || 0.035) * unit;
+      // Per frame: the wheel's spin (forward rolling = about -x) and its slide along the axle since the last frame
+      const spin = new Float64Array(nf), slide = new Float64Array(nf);
+      const prev = new THREE.Vector3(), axle = new THREE.Vector3(), fwd = new THREE.Vector3();
+      let turned = 0;
+      for (let f = 0; f < nf; f++) {
+        poseAt(wtr, f, pose);
+        Q.set(pose[3], pose[4], pose[5], pose[6]);
+        if (own) V.set(pose[0], pose[1], pose[2]);
+        else V.copy(w.restPos).applyQuaternion(Q).add(V2.set(pose[0], pose[1], pose[2]));
+        if (own && chassis) {   // the wheel body spins: its axle is the chassis's x
+          poseAt(chassis, f, pose2);
+          Q2.set(pose2[3], pose2[4], pose2[5], pose2[6]);
+          axle.copy(X).applyQuaternion(Q2);
+          fwd.copy(Yax).applyQuaternion(Q2);
+          // spin from the wheel's turn against the chassis
+          const rel = Q2.clone().invert().multiply(Q);
+          const ang = 2 * Math.atan2(rel.x, rel.w);   // about +x
+          spin[f] = -ang;
+        } else {
+          axle.copy(X).applyQuaternion(Q);
+          fwd.copy(Yax).applyQuaternion(Q);
+          if (f > 0) turned += V2.subVectors(V, prev).dot(fwd) / radius;
+          spin[f] = turned;
+        }
+        slide[f] = f > 0 ? V2.subVectors(V, prev).dot(axle) : 0;
+        prev.copy(V);
+      }
+      if (own) for (let f = 1; f < nf; f++) {   // unwrap, so frames blend the short way
+        let d = spin[f] - spin[f - 1];
+        d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
+        spin[f] = spin[f - 1] + d;
+      }
+      // Rollers: their own bodies' turn, or the slide turning whichever roller of each row is under the hub
+      const rollers = w.children.filter(c => c.extras.kind === 'roller' && c.obj);
+      const turns = rollers.map(r => {
+        const out = new Float64Array(nf), rr = (r.extras.radius || 0.006) * unit;
+        if (hasBody(r) && own) {
+          const rtr = trackOf(nodeBody[r.name]);
+          objects.get(nodeBody[r.name]).visible = false;   // the CAD roller is drawn on the CAD wheel
+          let q0 = null;
+          for (let f = 0; f < nf; f++) {
+            poseAt(wtr, f, pose); poseAt(rtr, f, pose2);
+            const rel = Q.set(pose[3], pose[4], pose[5], pose[6]).invert().multiply(Q2.set(pose2[3], pose2[4], pose2[5], pose2[6]));
+            if (!q0) q0 = rel.clone().invert();
+            const d = q0.clone().multiply(rel);
+            out[f] = 2 * Math.atan2(d.y, d.w);
+            if (f > 0) { let s = out[f] - out[f - 1]; s -= 2 * Math.PI * Math.round(s / (2 * Math.PI)); out[f] = out[f - 1] + s; }
+          }
+          return out;
+        }
+        // Where it sits on the rim (from straight down, toward the front) at the CAD's pose
+        const at = Math.atan2(r.restPos.y, -r.restPos.z);
+        const step = 2 * Math.PI / rollers.length;
+        let a = 0;
+        for (let f = 1; f < nf; f++) {
+          let phi = at - spin[f];
+          phi -= 2 * Math.PI * Math.round(phi / (2 * Math.PI));
+          if (Math.abs(phi) < step) a += slide[f] / rr;
+          out[f] = a;
+        }
+        return out;
+      });
+      wheelAnims.push({ w, own, spin, rollers, turns });
+    }
+    const lerp = (arr, f, alpha) => f < 0 ? arr[0] : f + 1 < nf ? arr[f] + (arr[f + 1] - arr[f]) * alpha : arr[nf - 1];
+
+    // Claw: closed from each event on
+    const clawEvents = [];
+    for (const [t, text] of W.events || []) {
+      const m = /^claw (open|closed|grabbed)/.exec(text);
+      if (m) clawEvents.push([t, m[1] !== 'open']);
+    }
+    clawEvents.sort((a, b) => a[0] - b[0]);
+    function clawClosed(t) {   // 0 open .. 1 closed
+      let state = 0, from = 0, at = -Infinity;
+      for (const [te, closed] of clawEvents) {
+        if (te > t) break;
+        const target = closed ? 1 : 0;
+        if (target !== state) {
+          const done = Math.min(1, (te - at) / 0.12);
+          from = from + (state - from) * done;
+          state = target;
+          at = te;
+        }
+      }
+      return from + (state - from) * Math.min(1, (t - at) / 0.12);
+    }
+    const jaws = list.filter(p => p.extras.kind === 'jaw' && p.obj);
+    const cylinders = list.filter(p => p.extras.kind === 'cylinder' && p.obj && pieces.get(p.extras.rod)?.obj && pieces.get(p.extras.point)?.obj).map(c => {
+      const rod = pieces.get(c.extras.rod), point = pieces.get(c.extras.point);
+      // At the CAD's pose: the rod end's pin seen from the cylinder's parent, the cylinder's axis in its own frame
+      const rest = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(c.parent.frame).invert().multiply(point.frame)).sub(c.restPos);
+      const axis = rest.clone().normalize().applyQuaternion(c.rest.clone().invert());
+      return { c, rod, point, rest, len: rest.length(), dir: rest.clone().normalize(), axis };
+    });
+    const roots = new Set(cylinders.map(k => k.c.obj.parent).concat(cylinders.map(k => k.point.obj)).map(o => { while (o.parent && o.parent !== scene) o = o.parent; return o; }));
+    const target = new THREE.Vector3();
+    return function (t) {
+      if (t !== undefined && nf > 0) {
+        const f = lastAtOrBefore(frameT, t);
+        const alpha = f >= 0 && f + 1 < nf ? Math.min(1, (t - frameT[f]) / (frameT[f + 1] - frameT[f])) : 0;
+        for (const a of wheelAnims) {
+          if (!a.own) a.w.obj.quaternion.copy(a.w.rest).multiply(Q.setFromAxisAngle(X, -lerp(a.spin, f, alpha)));
+          a.rollers.forEach((r, i) => r.obj.quaternion.copy(r.rest).multiply(Q.setFromAxisAngle(Yax, lerp(a.turns[i], f, alpha))));
+        }
+      }
+      if (t !== undefined) {
+        const closed = clawClosed(t);
+        for (const j of jaws) j.obj.quaternion.copy(j.rest).multiply(Q.setFromAxisAngle(ZAX, closed * j.extras.close_deg * Math.PI / 180));
+      }
+      if (cylinders.length) {
+        for (const o of roots) o.updateMatrixWorld(true);
+        for (const k of cylinders) {
+          k.c.obj.parent.worldToLocal(k.point.obj.getWorldPosition(target)).sub(k.c.restPos);
+          const len = target.length();
+          k.c.obj.quaternion.setFromUnitVectors(k.dir, target.normalize()).multiply(k.c.rest);
+          k.rod.obj.position.copy(k.rod.restPos).addScaledVector(k.axis, len - k.len);
+        }
+      }
+    };
   }
 }
 
