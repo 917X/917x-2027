@@ -663,7 +663,8 @@ void toggler3d(Mech& k) {
   for (int32_t p : k.ports) drive += motorTorqueFraction(motors()[p], k.pos, k.vel, k.stall);
   double n = (double)k.ports.size();
   p3::addTogglerTorque(drive * k.stall * k.model.ratio);
-  p3::setTogglerFriction(k.model.friction * n * k.stall * k.model.ratio);
+  // Its train's drag, and the coasting motors' own breakaway (their windings open: no other drag)
+  p3::setTogglerFriction((k.model.friction * n + MOTOR_DRAG_DRY * k.model.idle_motors) * k.stall * k.model.ratio);
   for (int32_t p : k.ports) { motors()[p].raw_deg = k.pos; motors()[p].rpm = k.vel / 6.0; }
 }
 

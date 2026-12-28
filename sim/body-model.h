@@ -24,6 +24,10 @@ struct MechanismModel {
   double load = 0.1;            // Gravity: WINCH - on the spool while the string's taut; ARM - with the arm level
   double friction = 0.03;       // Dry friction
   double time_constant_s = 0.08;  // How quickly it spins up: inertia, as a free-spinning motor's time constant
+  // 3D ROTOR: motors geared to it that the code doesn't drive (they coast, dragging), and each motor's own inertia at
+  // its output shaft (kg m2: its rotor through its cartridge's gears)
+  int idle_motors = 0;
+  double motor_inertia = 0;
   // WINCH: the string goes loose for slack_deg below the bottom, then winds the other way and lifts again.
   // top_deg: the top of travel, above the bottom (0 = no top stop)
   double slack_deg = 60, top_deg = 0;
@@ -235,6 +239,8 @@ inline bool loadBodyModel(const char* path, BodyModel& b) {
     else if (key == "load") m->load = v;
     else if (key == "friction") m->friction = v;
     else if (key == "time_constant_s") m->time_constant_s = v;
+    else if (key == "idle_motors") m->idle_motors = (int)v;
+    else if (key == "motor_inertia") m->motor_inertia = v;
     else if (key == "slack_deg") m->slack_deg = v;
     else if (key == "top_deg") m->top_deg = v;
     else if (key == "ratio") m->ratio = v;

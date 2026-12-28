@@ -73,7 +73,7 @@ double armRateDps();
 void addArmTorque(double newton_meters);
 void setArmFriction(double newton_meters);
 // The toggler: the toggle flaps' rotors on their hinge across the intake end (degrees turned since the start, + = their
-// front sweeping down)
+// front sweeping up)
 bool hasToggler();
 double togglerAngleDeg();
 double togglerRateDps();

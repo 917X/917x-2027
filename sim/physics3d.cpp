@@ -1625,7 +1625,15 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
   if (w->toggler >= 0) {
     // Its rotors spin at up to the motor's 200 rpm (21 rad/s), on a robot turning at up to 12 rad/s
     BodyLockWrite lock(w->physics.GetBodyLockInterface(), w->things[w->toggler].id);
-    lock.GetBody().GetMotionProperties()->SetMaxAngularVelocity(60.0f);
+    MotionProperties* motion = lock.GetBody().GetMotionProperties();
+    motion->SetMaxAngularVelocity(60.0f);
+    // Every motor on its shaft turns with it: their inertia through the chains, about its hinge (the robot's x, as built)
+    const MechanismModel& m = w->body.toggler;
+    double motors = (double)m.ports.size() + m.idle_motors;
+    MassProperties props = lock.GetBody().GetShape()->GetMassProperties();
+    props.ScaleToMass(1.0f / motion->GetInverseMass());
+    props.mInertia(0, 0) += float(motors * m.motor_inertia * m.ratio * m.ratio);
+    motion->SetMassProperties(EAllowedDOFs::All, props);
   }
   std::printf("Robot bodies (the body model's weights, the rest by CAD volume):");
   for (const char* name : {"chassis", "mid", "carriage", "arm", "claw", "toggler"})
@@ -2331,18 +2339,18 @@ void addArmTorque(double nm) {
 }
 void setArmFriction(double nm) { if (w->arm_joint) w->arm_joint->SetMaxFrictionTorque(float(nm)); }
 
-// The toggler's + is its front sweeping down: about the robot's -x
+// The toggler's + is its front sweeping up: about the robot's x (robot-body.txt)
 bool hasToggler() { return w->toggler_joint != nullptr; }
-double togglerAngleDeg() { return -w->toggler_turned * 180 / PI; }
+double togglerAngleDeg() { return w->toggler_turned * 180 / PI; }
 double togglerRateDps() {
   if (!w->toggler_joint) return 0;
   BodyInterface& bi = w->physics.GetBodyInterface();
   Vec3 rel = bi.GetAngularVelocity(w->things[w->toggler].id) - bi.GetAngularVelocity(w->things[w->chassis].id);
-  return -rel.Dot(chassisRotation() * Vec3::sAxisX()) * 180 / PI;
+  return rel.Dot(chassisRotation() * Vec3::sAxisX()) * 180 / PI;
 }
 void addTogglerTorque(double nm) {
   if (!w->toggler_joint) return;
-  Vec3 t = chassisRotation() * Vec3(float(-nm), 0, 0);
+  Vec3 t = chassisRotation() * Vec3(float(nm), 0, 0);
   BodyInterface& bi = w->physics.GetBodyInterface();
   bi.AddTorque(w->things[w->toggler].id, t);
   bi.AddTorque(w->things[w->chassis].id, -t);
