@@ -19,8 +19,7 @@ class RotationWithBackup {
  public:
   // keepTolerance: back from a dropout within this of the motor's value means it kept its count - the offset stays.
   // maxJump: a reading that moves more than this in one frame is the sensor resetting, not the mechanism moving.
-  // simScale: simulator only, which has no mechanism sensors - sensor degrees per motor degree there
-  RotationWithBackup(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump, double simScale);
+  RotationWithBackup(pros::Rotation& sensor, const char* name, double keepTolerance, double maxJump);
   void zero(double motorDeg);             // where the sensor reads now becomes 0.  motorDeg: the motor's position now
   void update(double motorDeg);           // once per frame.  motorDeg is PROS_ERR_F when the motor's unplugged
   double get() const { return value; }    // degrees from where zero() was called
@@ -28,7 +27,6 @@ class RotationWithBackup {
 
  private:
   void goOut(const char* why);
-  int32_t read(double motorDeg);  // the sensor, in centidegrees.  PROS_ERR when it's out
 
   static constexpr double learnMotorDeg = 180;  // the motor turns this far from the anchor before the ratio is used
   static constexpr int restoreFrames = 5;       // 50 ms of steady readings before a sensor back from a dropout is used
@@ -37,7 +35,6 @@ class RotationWithBackup {
   const char* name;
   double keepTolerance;
   double maxJump;
-  double simScale;
   std::atomic<double> value{0};  // read from other tasks - the rest only from the lift task
   std::atomic<bool> isKnown{true};
   double offset = 0;  // value = reading + offset while the sensor's working
@@ -129,6 +126,11 @@ class Lift {
   void toggleFrontBack();  // R1: flip Front <-> Back (pre-selects when not at a level, switches side when at one)
   void toggleTopBottom();  // R2: flip Down <-> Up (updates port 'H' immediately; clamps level if at one)
   void home();
+  // Arm homing: drives the arm down until it stalls against its stop, then makes that angle 0 - the down position
+  // every arm angle here counts from.  For starting with the arm anywhere else (at the back).  Runs alongside the
+  // lift; waitUntilCompletion(timeout, true) waits for it.  Gives up after armHomeTimeout without zeroing
+  void homeArm();
+  bool armHoming() const { return armHomingActive; }
   // Lets the lift and arm go: no power and the COAST brake on both, so they fall under their own weight.  The next
   // command (setPivot too) puts the HOLD brake back
   void coast();
@@ -137,8 +139,10 @@ class Lift {
                        // only opens the claw
   void driverScore();  // same up to the release (uses mode's driverScoreDrop), then all the way down to ZERO
   // MATCHLOADING with the arm swinging at matchloadSwingPower while the lift goes down, instead of waiting for
-  // MATCHLOADING_PIVOT_HEIGHT like set(MATCHLOADING).  above: how far over MATCHLOADING_HEIGHT
-  void matchloadDriver(double above = 0);
+  // MATCHLOADING_PIVOT_HEIGHT like set(MATCHLOADING).  above: how far over MATCHLOADING_HEIGHT.  pushArm: instead,
+  // the arm goes matchloadArmPartDown of the way down and waits there for the lift to get to matchload height, then
+  // keeps pushing down at matchloadArmPushPower - past FRONT_ANGLE, down to PIVOT_MIN_ANGLE
+  void matchloadDriver(double above = 0, bool pushArm = false);
   bool atMatchload(double above);  // at MATCHLOADING, above MATCHLOADING_HEIGHT by this much
   // Blocks until the lift is within waitTolerance of its height (and with waitForArm, the arm within
   // pivotWaitTolerance of its angle), or timeout ms.  Waits for SCORE / HOMING to finish.  false if it timed out
@@ -171,6 +175,11 @@ class Lift {
   // hardstop for matchloadPushTime ms once it lands, then P holds FRONT_ANGLE.  Knocked off, it pushes again
   int matchloadPushPower = 40;          // (PLACEHOLDER)
   int matchloadSwingPower = 127;        // matchloadDriver() swings at this until it lands
+  // matchloadDriver(above, true): the arm goes this fraction of the way down to FRONT_ANGLE (where it starts), from
+  // where it was at the press, and waits there for the lift.  Then it pushes down the rest of the way and past
+  // FRONT_ANGLE at matchloadArmPushPower
+  double matchloadArmPartDown = 0.85;
+  int matchloadArmPushPower = 10;       // out of 127
   double matchloadPushTolerance = 2;    // degrees short of FRONT_ANGLE (or past it) that counts as landed  (PLACEHOLDER)
   double driverPushTightTolerance = 1;  // matchloadDriver(): landed tolerance for driverPushTightTime ms...
   double driverPushLooseTolerance = 7;  // ...then this, until the next press
@@ -194,6 +203,13 @@ class Lift {
   int homeIgnoreTime = 100;     // ms of start-up current spike to ignore
   int homeTimeout = 5000;       // ms - gives up (not zeroed) and holds where it is  (PLACEHOLDER)
 
+  // Arm homing - stalled means the arm moved slower than armHomeStallSpeed for armHomeStallTime
+  int armHomePower = 50;          // driving down  (PLACEHOLDER)
+  double armHomeStallSpeed = 20;  // degrees/s
+  int armHomeStallTime = 100;     // ms
+  int armHomeIgnoreTime = 250;    // ms of speeding up at the start before it can count as stalled
+  int armHomeTimeout = 4000;      // ms - gives up (not zeroed) and stops the arm until the next command  (PLACEHOLDER)
+
   // Score
   double scoreDrop = 650;        // degrees, same units as the heights below
   double driverScoreDrop = 300;  // driverScore()'s drop
@@ -205,7 +221,8 @@ class Lift {
 
   // Non-scoring heights in rotation sensor degrees
   double ZERO_HEIGHT = 0;
-  double MATCHLOADING_HEIGHT = 230;
+  double MATCHLOADING_HEIGHT = 100;
+  double MATCHLOAD_GRAB_RISE = 100;  // the driver autoclose grabs a matchload -> the lift goes up this much
   double MATCHLOADING_UP = 230.8;          // unused when UP uses clawPivotPiston; kept for compatibility
   double MATCHLOADING_PIVOT_HEIGHT = 220;  // set(MATCHLOADING) doesn't swing the arm until the lift is below this
   double LOADING_HEIGHT = 0;
@@ -251,6 +268,7 @@ class Lift {
   void startScore(bool toZero);
   void advanceScore(double position);
   void advanceHoming();
+  void advanceArmHoming();
   const LevelPose& levelPose(LiftState level, bool isBack) const;
   double scoreLow() const;  // where SCORE drops to before opening the claw
   double levelHeight(LiftState level, bool isBack) const;
@@ -280,6 +298,12 @@ class Lift {
   bool scoringAngleHold = false;  // from MATCHLOADING to a front level: the arm waits at FRONT_SCORING_ANGLE
 
   bool driverSwing = false;       // this MATCHLOADING came from matchloadDriver()
+  bool armPushDown = false;       // ...with pushArm - see matchloadDriver()
+  enum ArmPushPhase { ARM_PART_DOWN,   // going to armPartAngle
+                      ARM_WAIT_LIFT,   // holding armPartAngle until the lift's at matchload height
+                      ARM_PUSHING };   // pushing down at matchloadArmPushPower
+  ArmPushPhase armPushPhase = ARM_PART_DOWN;
+  double armPartAngle = 0;        // matchloadArmPartDown of the way down from where the arm was at the press
   double matchloadAbove = 0;      // MATCHLOADING aims this far over MATCHLOADING_HEIGHT
   int driverPushTightLeft = 0;    // ms of driverPushTightTolerance left
   int matchloadPushLeft = 0;      // ms of pushing left since the arm landed
@@ -294,4 +318,10 @@ class Lift {
   int homeTime = 0;
   bool homeLoose = false;
   int loadedTime = 0;
+
+  std::atomic<bool> armHomingActive{false};  // homeArm() - read from other tasks
+  int armHomeTime = 0;
+  int armStillTime = 0;   // ms the arm's been under armHomeStallSpeed
+  double armHomeLast = 0;  // the arm's angle last frame
+  bool armStopped = false;  // homing failed - no arm power (HOLD brake) until the next command
 };

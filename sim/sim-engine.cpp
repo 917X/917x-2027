@@ -7,6 +7,7 @@
 // waiting, the clock jumps to the earliest wake-up and the physics catches up in 1 msec steps.
 #include "sim-hooks.h"
 #include "sim-engine.h"
+#include "physics3d.h"
 
 #include <algorithm>
 #include <atomic>
@@ -62,17 +63,87 @@ struct MotorState {
   double rpm = 0;
   double raw_deg = 0, zero_deg = 0;
   bool drive = false;
+  int mech = -1;              // Index into mechs if it drives a mechanism
+  bool holding = false;       // Stopped with hold: its own position control keeps it at hold_deg
+  double hold_deg = 0;
+  double applied_v = 0, current_a = 0, torque_nm = 0;  // What it reports
+  double seen_deg = 0, seen_rpm = 0, next_data = -1;  // Encoder data as the code last got it (realism data_period_ms)
 };
 std::map<int32_t, MotorState>& motors() { static std::map<int32_t, MotorState> m; return m; }
 
-struct ImuState { double zero_true_deg = 0, offset = 0, drift = 0, calibrate_until = -1; };
+// Stops a motor with a brake mode. Hold latches where it is when it starts holding, like the real motor
+void enterStop(MotorState& m, int brake_mode) {
+  if (brake_mode == 2 && !(m.mode == 0 && m.holding)) m.hold_deg = m.raw_deg;
+  m.mode = 0;
+  m.command = 0;
+  m.stop_mode = brake_mode;
+  m.holding = brake_mode == 2;
+}
+
+// V5 motors (linear torque-speed curve, torque capped by the current limit). Stall torque scales with the
+// cartridge: an 11 W motor makes 2.1 Nm at 100 rpm, a 5.5 W motor about half that
+const double CURRENT_LIMIT_A = 2.5;
+double stallNm(double watts, double free_rpm) { return (watts >= 8 ? 2.1 : 1.0) * 100.0 / free_rpm; }
+
+// The torque a motor makes, as a fraction of its stall torque, at this position and speed (motor degrees,
+// degrees/s). Also sets what it reports: applied voltage, current, torque
+double motorTorqueFraction(MotorState& m, double pos, double vel, double stall) {
+  double speed = vel / (m.free_rpm * 6.0);  // Fraction of free speed
+  double volts = 0, fraction = 0;
+  if (m.mode == 1) {
+    volts = m.command;
+    fraction = volts / 12.0 - speed;
+  } else if (m.mode == 2) {
+    // Velocity control: feed forward plus a correction
+    double target = m.command / 100.0;
+    volts = clampValue(12.0 * target + 48.0 * (target - speed), -12, 12);
+    fraction = volts / 12.0 - speed;
+  } else if (m.stop_mode == 1) {
+    fraction = -speed;  // Brake: the windings shorted
+  } else if (m.stop_mode == 2) {
+    // Hold: full power at 15 degrees off, damped
+    volts = clampValue(12.0 * (m.hold_deg - pos) / 15.0 - 36.0 * speed, -12, 12);
+    fraction = volts / 12.0 - speed;
+  }
+  fraction = clampValue(fraction, -1, 1);
+  m.applied_v = volts;
+  m.current_a = std::fabs(fraction) * CURRENT_LIMIT_A;
+  m.torque_nm = fraction * stall;
+  return fraction;
+}
+
+// A mechanism the body model gives physics to: a string-winch lift or a geared arm (body-model.h).
+// pos is in motor degrees - WINCH: the spool, 0 = the middle of the loose string; ARM: from the front stop
+struct Mech {
+  MechanismModel model;
+  std::vector<int32_t> ports;  // Simulator ports
+  int32_t sensor = -1;         // Simulator port of its rotation sensor
+  double pos = 0, vel = 0, start = 0;
+  double free_dps = 1200, stall = 1.05;
+  bool taut = true;
+  double height() const { return model.kind == MechanismModel::WINCH ? std::max(0.0, std::fabs(pos) - model.slack_deg / 2) : pos / model.ratio; }
+};
+std::vector<Mech> mechs;
+
+struct ImuState {
+  double zero_true_deg = 0, offset = 0, drift = 0, calibrate_until = -1;
+  double seen_deg = 0, seen_rate = 0, next_data = -1;  // The true heading (deg) and turn rate as the code last got them
+};
 std::map<int32_t, ImuState>& imus() { static std::map<int32_t, ImuState> m; return m; }
 ImuState& imuAt(int32_t port);
 
-struct TrackerState { double deg = 0, rpm = 0; };
+struct TrackerState { double deg = 0, rpm = 0, seen_deg = 0, seen_rpm = 0, next_data = -1; };
 std::map<int32_t, TrackerState>& trackers() { static std::map<int32_t, TrackerState> m; return m; }
 
-struct DistanceState { DistanceMount mount{}; bool mounted = false; double mm = 9999; uint32_t stamp = 0; double next_sample = 0; };
+struct DistanceState {
+  DistanceMount mount{};
+  bool mounted = false;
+  double mm = 9999;
+  uint32_t stamp = 0;
+  double next_sample = 0;
+  double scale = 1, offset_in = 0;                  // This sensor's error this run
+  std::deque<std::pair<double, double>> pending;    // Readings taken, not out yet: (when they come out, mm)
+};
 std::map<int32_t, DistanceState>& distances() { static std::map<int32_t, DistanceState> m; return m; }
 
 RobotSetup robot;
@@ -88,12 +159,16 @@ ImuState& imuAt(int32_t port) {
   if (it == imus().end()) {
     ImuState state;
     state.zero_true_deg = true_heading * 180.0 / 3.14159265358979323846;
+    state.seen_deg = state.zero_true_deg;
     it = imus().emplace(port, state).first;
   }
   return it->second;
 }
 DriveModel drive_model;                          // Drivetrain physics (see drive-model.h)
 DriveSide sides[2];                              // Left/right wheel and ground speeds (in/s)
+DriveSide side_before[2];                        // This step: each side before it moved, and its command
+int side_mode[2] = {DRIVE_BRAKE, DRIVE_BRAKE};
+double side_volts[2] = {0, 0};
 std::vector<int32_t> corner_ports;               // Holonomic drive: left front, right front, left back, right back
 DriveSide corner_sides[4];
 int32_t strafe_port = -1;                        // H-drive strafe wheel
@@ -101,13 +176,18 @@ DriveSide strafe_side;
 double strafe_ratio = 1;                         // Sideways travel per wheel travel
 double turn_rate = 0;                            // rad/s
 double imu_scale_error = 1.0, imu_drift_dps = 0;
-
-// Pose history (1 msec steps) for sensor delay
-const int HISTORY = 256;
-double hist_x[HISTORY], hist_y[HISTORY], hist_h[HISTORY];
-long hist_count = 0;
+p3::Vec tracker_last[2];          // 3D: where each tracking wheel's spot was last step (vertical, horizontal)
+bool tracker_primed[2] = {false, false};
 
 bool comp_enabled = false, comp_auton = false;
+double contact_ms = 0;  // Time the robot spent touching a wall
+bool touching = false;
+bool world3d = false;           // The 3D world (physics3d.cpp) runs the robot, instead of the flat model below
+bool adi_out[9] = {};           // Three-wire outputs, 1-8 = A-H
+bool claw_closed = false;
+double next_frame = 0;          // Next 3D replay frame (msec)
+const double M_PER_IN = 0.0254;
+const double ROPE_K = 20000, ROPE_C = 200;  // The lift's string: N/m and N/(m/s) - stiff and damped
 
 // Field obstacles for distance sensor rays
 struct Circle { double x, y, r; };
@@ -116,7 +196,7 @@ std::vector<Circle> circles;
 std::vector<Box> boxes;
 
 // Recording
-struct Sample { double t, tx, ty, th, bx, by, bh, raw_x, raw_y, raw_h; bool moving, mcl; double mx, my, lv, rv; };
+struct Sample { double t, tx, ty, th, bx, by, bh, raw_x, raw_y, raw_h; bool moving, mcl; double mx, my, lv, rv, lift, arm; bool touch; };
 std::vector<Sample> samples;
 bool recording = false;
 
@@ -127,8 +207,124 @@ bool frame_pending = false;
 double record_start = 0, next_record = 0;
 std::string run_name, viewer_path, output_path;
 
-std::mt19937 rng(1);
-double gauss(double sigma) { std::normal_distribution<double> d(0, sigma); return sigma > 0 ? d(rng) : 0; }
+// Run-to-run variation (realism.h): the settings, the errors drawn for this run, and the streams drawn from as it runs
+RealismModel real;
+RandomStream noise_rng(1, "noise"), tracker_rng(1, "tracker slip"), device_rng(1, "device timing"), piston_rng(1, "pistons");
+double gauss(double sigma) { return noise_rng.gauss(sigma); }
+DriveModel side_model[2];                 // Each drive side: the drive model with its own friction
+double side_gain[2] = {1, 1};             // Each drive side's power
+double tile_grip[6][6];                   // Tire grip on each tile, from the -x, -y corner
+double tracker_gain[2] = {1, 1}, tracker_slip[2] = {0, 0};  // Vertical, horizontal: size error, wandering slip
+double next_command[2] = {0, 0};          // When each drive side's motors next take a command (msec)
+double start_dx = 0, start_dy = 0, start_dh = 0;  // Where the drive team really set the robot down (in, rad)
+double air_psi = 100;
+bool adi_valve[9] = {}, adi_acted[9] = {};  // Each three-wire port: the last value sent, and where its piston is
+double adi_due[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};  // When its piston gets there (msec), -1 = it's there
+double tipped_at = -1;                    // When the robot tipped over (replay seconds), -1 = it didn't
+
+// The code gets the robot's device data every data_period_ms (each device on its own phase): sample-and-hold.
+// held(): whether a device's readings are the held ones (not before its first sample)
+bool dataDue(double& next_data) {
+  double period = real.timing(real.data_period_ms);
+  if (period <= 0) return true;
+  if (next_data < 0) { next_data = now_ms + device_rng.uniform(0, period); return true; }
+  if (now_ms < next_data) return false;
+  while (next_data <= now_ms) next_data += period;
+  return true;
+}
+bool held(double next_data) { return next_data >= 0 && real.timing(real.data_period_ms) > 0; }
+
+void sampleDevices() {
+  for (auto& entry : motors()) {
+    MotorState& m = entry.second;
+    if (dataDue(m.next_data)) { m.seen_deg = m.raw_deg; m.seen_rpm = m.rpm; }
+  }
+  for (auto& entry : trackers()) {
+    TrackerState& t = entry.second;
+    if (dataDue(t.next_data)) { t.seen_deg = t.deg; t.seen_rpm = t.rpm; }
+  }
+  for (auto& entry : imus()) {
+    ImuState& imu = entry.second;
+    if (dataDue(imu.next_data)) { imu.seen_deg = true_heading * 180.0 / PI; imu.seen_rate = turn_rate * 180.0 / PI; }
+  }
+}
+
+// Tire grip on the tile under a field point
+double tileGrip(double x, double y) {
+  int i = std::clamp((int)std::floor((x + 72) / 24), 0, 5), j = std::clamp((int)std::floor((y + 72) / 24), 0, 5);
+  return tile_grip[i][j];
+}
+
+void sideCommand(const std::vector<int32_t>& ports, int& mode, double& volts);
+
+// Drive motors take a new command every command_period_ms (each side on its own phase); until then they keep the last
+std::map<int32_t, MotorState> drive_taken;  // Each drive motor's command as it last took it (detail 1+)
+void takeDriveCommands() {
+  double period = real.timing(real.command_period_ms);
+  for (int s = 0; s < 2; s++) {
+    if (period > 0 && now_ms < next_command[s]) continue;
+    const std::vector<int32_t>& ports = s == 0 ? robot.left_ports : robot.right_ports;
+    sideCommand(ports, side_mode[s], side_volts[s]);
+    side_volts[s] *= side_gain[s];
+    for (int32_t p : ports) drive_taken[p] = motors()[p];
+    if (period > 0) while (next_command[s] <= now_ms) next_command[s] += period;
+  }
+}
+
+// Detail 1+: each side's motors turn its wheels through the gears (the wheels are bodies, gripping the tiles
+// themselves). Every motor on its own command, the same model as the mechanisms' motors; the gears' drag is the drive's
+// kS. Motor degrees per wheel radian
+double drive_ratio = 1;
+void wheelDrive3d() {
+  takeDriveCommands();
+  for (int s = 0; s < 2; s++) {
+    const std::vector<int32_t>& ports = s == 0 ? robot.left_ports : robot.right_ports;
+    if (ports.empty()) continue;
+    double pos = p3::sideWheelAngle(s) * 180 / PI * drive_ratio, vel = p3::sideWheelRate(s) * 180 / PI * drive_ratio;
+    double stall = stallNm(11, motors()[ports[0]].free_rpm), torque = 0;
+    for (int32_t p : ports) {
+      MotorState taken = drive_taken.count(p) ? drive_taken[p] : motors()[p];
+      torque += motorTorqueFraction(taken, pos, vel, stall) * stall * drive_ratio;
+      MotorState& m = motors()[p];
+      m.applied_v = taken.applied_v;
+      m.current_a = taken.current_a;
+      m.torque_nm = taken.torque_nm;
+    }
+    torque *= side_gain[s] * (1 + gauss(real.error(real.accel_noise)));
+    double drag = ports.size() * stall * drive_ratio * side_model[s].kS / 12;
+    p3::driveSide(s, torque, drag);
+  }
+}
+
+// A tracking wheel's travel as it reads it: its size error and the slip wandering about (a scale error with a 0.5 s
+// time constant)
+double trackerTravel(int k, double travel, double dt) {
+  double sigma = real.error(real.tracker_slip), tau = 0.5;
+  if (sigma > 0) tracker_slip[k] += -tracker_slip[k] * dt / tau + tracker_rng.gauss(sigma * std::sqrt(2 * dt / tau));
+  return travel * tracker_gain[k] * (1 + tracker_slip[k]);
+}
+
+// A distance sensor's reading of what's really inches away: this sensor's error and noise. Out after the delay
+void takeDistanceReading(DistanceState& d, double inches) {
+  // Nothing in range reads 9999.  Under the sensor's rated 20 mm it still reads (a pin at the back of the claw:
+  // 16-18 mm on the robot)
+  double millimeters = 9999;
+  if (inches * 25.4 <= 2000) {
+    inches = inches * d.scale + d.offset_in + gauss(real.error(real.distance_noise) * (0.15 + 0.01 * inches));
+    millimeters = std::clamp(inches * 25.4, 0.0, 2000.0);
+  }
+  d.pending.push_back({now_ms + real.timing(real.distance_delay_ms), millimeters});
+}
+void releaseDistanceReadings() {
+  for (auto& entry : distances()) {
+    DistanceState& d = entry.second;
+    while (!d.pending.empty() && d.pending.front().first <= now_ms + 1e-9) {
+      d.mm = d.pending.front().second;
+      d.stamp = (uint32_t)d.pending.front().first;
+      d.pending.pop_front();
+    }
+  }
+}
 
 // ============================================================================
 // PHYSICS
@@ -180,15 +376,373 @@ void sideCommand(const std::vector<int32_t>& ports, int& mode, double& volts) {
   else { mode = any_coast ? DRIVE_COAST : DRIVE_BRAKE; volts = 0; }
 }
 
-void physicsStep(double dt) {
-  // Mechanism motors: speed follows the command quickly, position integrates
+// One mechanism: its motors against gravity, friction and its stops
+void stepMech(Mech& k, double dt) {
+  const MechanismModel& model = k.model;
+  double drive = 0;
+  for (int32_t p : k.ports) drive += motorTorqueFraction(motors()[p], k.pos, k.vel, k.stall);
+
+  // Gravity, in units of one motor's stall torque. WINCH: pulls the spool toward unwinding while the string's
+  // taut (either way round); nothing while it's loose and the lift sits on the bottom
+  double gravity = 0;
+  bool taut = true;
+  if (model.kind == MechanismModel::WINCH) {
+    taut = std::fabs(k.pos) > model.slack_deg / 2;
+    gravity = taut ? (k.pos > 0 ? -model.load : model.load) : 0;
+  } else {
+    gravity = -model.load * std::cos((k.pos / model.ratio - model.level_angle) * PI / 180.0);
+  }
+  // Inertia from the time constant: an unloaded mechanism reaches 63% of free speed in time_constant_s.
+  // The spool alone (string loose) is lighter
+  double motors_n = (double)k.ports.size();
+  double inertia = motors_n * model.time_constant_s / k.free_dps * (taut ? 1.0 : 0.3);
+  if (taut && !k.taut) k.vel *= 0.3;  // The string snaps taut and jerks the lift up to the spool's speed
+  k.taut = taut;
+
+  // Dry friction holds it still against up to `friction` of torque
+  double net = drive + gravity;
+  double friction = model.friction * motors_n;
+  if (std::fabs(k.vel) < 1) {
+    if (std::fabs(net) <= friction) { net = 0; k.vel = 0; }
+    else net -= net > 0 ? friction : -friction;
+  } else {
+    net -= k.vel > 0 ? friction : -friction;
+  }
+  double old_pos = k.pos;
+  k.vel += net / inertia * dt;
+  k.pos += k.vel * dt;
+
+  // Stops
+  if (model.kind == MechanismModel::WINCH) {
+    double limit = model.slack_deg / 2 + model.top_deg;
+    if (model.top_deg > 0 && std::fabs(k.pos) > limit) { k.pos = k.pos > 0 ? limit : -limit; k.vel = 0; }
+  } else {
+    double back = model.back_stop * model.ratio;
+    if (k.pos < 0) { k.pos = 0; k.vel = std::max(k.vel, 0.0); }
+    if (k.pos > back) { k.pos = back; k.vel = std::min(k.vel, 0.0); }
+  }
+
+  for (int32_t p : k.ports) {
+    MotorState& m = motors()[p];
+    m.raw_deg = k.pos;
+    m.rpm = k.vel / 6.0;
+  }
+  if (k.sensor >= 0) {
+    TrackerState& t = trackers()[k.sensor];
+    t.deg += (k.pos - old_pos) * model.sensor_per_motor;
+    t.rpm = k.vel / 6.0 * model.sensor_per_motor;
+  }
+}
+
+// Pushes the robot's footprint back inside the walls. Each corner that's through a wall is pushed out along the
+// wall's normal, the push shared between sliding forward, sliding sideways (harder - the wheels grip) and turning.
+// Returns true if it touched a wall
+bool resolveWalls(double& x, double& y, double& heading) {
+  double hw = robot.has_body ? robot.body.width_in / 2 : robot.robot_size_in / 2;
+  double hl = robot.has_body ? robot.body.length_in / 2 : robot.robot_size_in / 2;
+  double side = robot.has_body ? robot.body.side_push : 1, turn = robot.has_body ? robot.body.turn_push : 1;
+  double inertia = (4 * hw * hw + 4 * hl * hl) / 12.0;  // Per unit mass (in^2)
+  double half = world.field_half_in;
+  bool touched = false;
+  for (int pass = 0; pass < 4; pass++) {
+    bool any = false;
+    for (int i = -1; i <= 1; i += 2) {
+      for (int j = -1; j <= 1; j += 2) {
+        double s = std::sin(heading), c = std::cos(heading);
+        double rx = i * hw * c + j * hl * s, ry = -i * hw * s + j * hl * c;  // Corner from the center
+        double cx = x + rx, cy = y + ry;
+        const double walls[4][3] = {{cx - half, -1, 0}, {-half - cx, 1, 0}, {cy - half, 0, -1}, {-half - cy, 0, 1}};
+        for (const auto& w : walls) {
+          if (w[0] <= 0) continue;
+          double nx = w[1], ny = w[2];
+          double along = nx * s + ny * c, across = nx * c - ny * s;  // Normal in the robot's frame
+          double twist = nx * ry - ny * rx;                           // How turning moves the corner along it
+          double push = w[0] / (along * along + across * across * side + twist * twist * turn / inertia);
+          double forward = along * push, sideways = across * side * push;
+          x += forward * s + sideways * c;
+          y += forward * c - sideways * s;
+          heading += twist * turn / inertia * push;
+          any = true;
+        }
+      }
+    }
+    if (!any) break;
+    touched = true;
+  }
+  return touched;
+}
+
+// A drive side whose robot didn't go where its wheels pushed (it's against something): the tires grip and the
+// motors stall, or - pushed harder than the tires can grip - slip and keep spinning
+void coupleToGround(DriveSide& side, const DriveSide& before, int mode, double volts, double ground, double dt) {
+  double ground_accel = (ground - before.ground) / dt;
+  side.ground = ground;
+  if (mode != DRIVE_VOLTS) return;
+  const DriveModel& m = drive_model;
+  double w = before.wheel;
+  double friction = w > 0.05 ? m.kS : (w < -0.05 ? -m.kS : clampValue(volts, -m.kS, m.kS));
+  double motor = clampValue((volts - friction - m.kV * w) / m.kA, -m.max_accel, m.max_accel);
+  double grip = m.traction_accel;
+  double slip = w - ground;
+  if (std::fabs(slip) < 0.5) {
+    double need = motor - ground_accel;
+    if (std::fabs(need) <= grip) { side.wheel = ground; return; }
+    side.wheel = w + (motor - (need > 0 ? grip : -grip)) * dt;
+    return;
+  }
+  double next = w + (motor - (slip > 0 ? grip : -grip)) * dt;
+  side.wheel = ((next - ground) > 0) != (slip > 0) ? ground : next;  // Grips again once it's back to the ground's speed
+}
+
+// What a drive motor reports, from its side's wheel speed
+void driveMotorReport(MotorState& m, double wheel_ips) {
+  double free_ips = m.free_rpm / 60.0 * robot.inches_per_motor_rev;
+  double speed = wheel_ips / free_ips;
+  double volts = 0, fraction = 0;
+  if (m.mode == 1) volts = m.command;
+  else if (m.mode == 2) volts = clampValue(drive_model.kS * (m.command > 0 ? 1 : (m.command < 0 ? -1 : 0)) + drive_model.kV * m.command / 100.0 * free_ips, -12, 12);
+  if (m.mode != 0) fraction = volts / 12.0 - speed;
+  else if (m.stop_mode != 0) fraction = -speed;
+  fraction = clampValue(fraction, -1, 1);
+  m.applied_v = volts;
+  m.current_a = std::fabs(fraction) * CURRENT_LIMIT_A;
+  m.torque_nm = fraction * stallNm(11, m.free_rpm);
+}
+
+// ============================================================================
+// 3D PHYSICS: the chassis on its tires, the lift's spool and string, the arm, the claw (bodies: physics3d.cpp)
+// ============================================================================
+// How much grip each side's tires have: its share of the robot's weight on the floor (1 = half the robot, 2 = all of
+// it with the other side's wheels in the air; none once it's tipping over) times the tile's grip
+void tireGrip(double grip[2]) {
+  double x, y, heading, tilt;
+  p3::chassisPose(x, y, heading, tilt);
+  double upright = clampValue((45.0 - tilt) / 15.0, 0, 1);  // Wheels square on the floor up to 30 degrees, none past 45
+  double down[2];
+  p3::Vec spot[2];
+  for (int s = 0; s < 2; s++) {
+    spot[s] = p3::pointPosition({(s == 0 ? -0.5 : 0.5) * robot.track_width_in, 0, 0});
+    down[s] = clampValue(1 - spot[s].z / 0.5, 0, 1);  // Off the floor by half an inch: no weight on it
+  }
+  double total = down[0] + down[1];
+  for (int s = 0; s < 2; s++) grip[s] = (total > 0 ? 2 * down[s] / total : 0) * upright * tileGrip(spot[s].x, spot[s].y);
+}
+
+// One side's wheels: the motors turn them and the tires push the robot - gripping up to traction_accel of its
+// weight (the drive model's best launch) times its share of the grip, then slipping. Sideways, the tires hold the
+// robot until they slip too
+void driveSide3d(int s, double grip_share, double dt) {
+  const DriveModel& m = side_model[s];
+  p3::Vec at{(s == 0 ? -0.5 : 0.5) * robot.track_width_in, 0, 0};
+  p3::Vec v = p3::pointVelocity(at);
+  double half = p3::robotMassKg() / 2, wheel_mass = 0.05 * half;
+  double w = sides[s].wheel;
+  double accel;  // in/s^2 the motors would turn the wheels by, on their own
+  if (side_mode[s] == DRIVE_VOLTS) {
+    double friction = w > 0.05 ? m.kS : (w < -0.05 ? -m.kS : clampValue(side_volts[s], -m.kS, m.kS));
+    accel = clampValue((side_volts[s] - friction - m.kV * w) / m.kA, -m.max_accel, m.max_accel);
+  } else {
+    double decel = side_mode[s] == DRIVE_BRAKE ? m.brake_decel : m.coast_decel;
+    accel = clampValue(-w / dt, -decel, decel);
+  }
+  accel *= 1 + gauss(real.error(real.accel_noise));
+  double motor_n = half * accel * M_PER_IN;
+  double wheel = w * M_PER_IN, ground = v.y * M_PER_IN, sideways = v.x * M_PER_IN, slip = m.tread_slip;
+  // The tire force that would make the wheel and the ground move together this step
+  double forward_n = ((wheel + dt * motor_n / wheel_mass) * slip - ground) / (dt * (slip / wheel_mass + p3::inverseMassAt(at, {0, 1, 0})));
+  double side_n = -sideways / (dt * p3::inverseMassAt(at, {1, 0, 0})) / 2;  // Both sides share stopping a slide
+  double grip = half * m.traction_accel * M_PER_IN * grip_share;
+  double total = std::hypot(forward_n, side_n);
+  if (total > grip) {
+    forward_n *= grip / total;
+    side_n *= grip / total;
+  }
+  wheel += dt * (motor_n - forward_n) / wheel_mass;
+  sides[s].wheel = wheel / M_PER_IN;
+  sides[s].ground = v.y;
+  p3::addForce(at, {side_n, forward_n, 0});
+}
+
+// The lift's spool: its motors against the string, which holds the carriage up while it's wound tighter than the
+// carriage is high (pos past the loose stretch, either way round)
+void lift3d(Mech& k, double dt) {
+  const MechanismModel& model = k.model;
+  double drive = 0;
+  for (int32_t p : k.ports) drive += motorTorqueFraction(motors()[p], k.pos, k.vel, k.stall);
+  double per_deg = model.sensor_per_motor * model.in_per_sensor_deg;  // Inches of string per motor degree
+  bool taut = std::fabs(k.pos) > model.slack_deg / 2;
+  double wound = taut ? (std::fabs(k.pos) - model.slack_deg / 2) * per_deg : 0;
+  double wound_rate = taut ? (k.pos > 0 ? k.vel : -k.vel) * per_deg : 0;
+  double stretch = wound - p3::carriageHeight();
+  double tension = stretch > 0 ? std::max(0.0, (ROPE_K * stretch + ROPE_C * (wound_rate - p3::carriageSpeed())) * M_PER_IN) : 0;
+  p3::addLiftForce(tension);
+  double rope = tension * per_deg * M_PER_IN * 180 / PI / k.stall;  // In one motor's stall torques
+  double n = (double)k.ports.size();
+  double net = drive - (k.pos > 0 ? rope : -rope);
+  double friction = model.friction * n;
+  if (std::fabs(k.vel) < 1) {
+    if (std::fabs(net) <= friction) { net = 0; k.vel = 0; }
+    else net -= net > 0 ? friction : -friction;
+  } else {
+    net -= k.vel > 0 ? friction : -friction;
+  }
+  double old_pos = k.pos;
+  k.vel += net / (n * 0.02 / k.free_dps) * dt;  // The spool and gears alone: quick
+  k.pos += k.vel * dt;
+  for (int32_t p : k.ports) { motors()[p].raw_deg = k.pos; motors()[p].rpm = k.vel / 6.0; }
+  if (k.sensor >= 0) {
+    TrackerState& t = trackers()[k.sensor];
+    t.deg += (k.pos - old_pos) * model.sensor_per_motor;
+    t.rpm = k.vel / 6.0 * model.sensor_per_motor;
+  }
+}
+
+// The arm: its motors' torque through the gears onto the hinge (the bodies do gravity, inertia and the stops)
+void arm3d(Mech& k) {
+  k.pos = p3::armAngleDeg() * k.model.ratio;
+  k.vel = p3::armRateDps() * k.model.ratio;
+  double drive = 0;
+  for (int32_t p : k.ports) drive += motorTorqueFraction(motors()[p], k.pos, k.vel, k.stall);
+  double n = (double)k.ports.size();
+  p3::addArmTorque(drive * k.stall * k.model.ratio);
+  p3::setArmFriction(k.model.friction * n * k.stall * k.model.ratio);
+  for (int32_t p : k.ports) { motors()[p].raw_deg = k.pos; motors()[p].rpm = k.vel / 6.0; }
+}
+
+void physicsStep3d(double dt) {
   for (auto& entry : motors()) {
     MotorState& m = entry.second;
-    if (m.drive) continue;
+    if (m.drive || m.mech >= 0) continue;
     double target = m.mode == 1 ? m.command / 12.0 * m.free_rpm : (m.mode == 2 ? m.command / 100.0 * m.free_rpm : 0);
     double tau = (m.mode == 0 && m.stop_mode == 0) ? 0.4 : 0.05;
     m.rpm += (target - m.rpm) * (1 - std::exp(-dt / tau));
     m.raw_deg += m.rpm * 6.0 * dt;
+    m.applied_v = m.mode == 1 ? m.command : (m.mode == 2 ? m.command * 0.12 : 0);
+    m.current_a = std::fabs(m.applied_v / 12.0 - m.rpm / m.free_rpm) * CURRENT_LIMIT_A;
+  }
+  for (Mech& k : mechs) {
+    if (k.model.kind == MechanismModel::WINCH && p3::hasLift()) lift3d(k, dt);
+    else if (k.model.kind == MechanismModel::ARM && p3::hasArm()) arm3d(k);
+    else stepMech(k, dt);
+  }
+  // Pistons: each valve change takes the valve and cylinder a moment, longer as the air runs down, and uses some air
+  for (int p = 1; p <= 8; p++) {
+    if (adi_out[p] != adi_valve[p]) {
+      adi_valve[p] = adi_out[p];
+      air_psi = std::max(20.0, air_psi - real.timing(real.air_drop_psi));
+      double delay = real.timing(real.piston_ms) * std::sqrt(100 / air_psi) + piston_rng.gauss(real.error(real.piston_spread_ms));
+      adi_due[p] = now_ms + std::max(0.0, delay);
+    }
+    if (adi_due[p] >= 0 && now_ms >= adi_due[p]) {
+      adi_acted[p] = adi_valve[p];
+      adi_due[p] = -1;
+    }
+  }
+  // The claw grabs when it closes, lets go when it opens
+  const ClawModel& claw = robot.body.claw;
+  if (claw.grip_port) {
+    bool closed = adi_acted[claw.grip_port - 'A' + 1] != claw.open_value;
+    if (closed != claw_closed) p3::setClawClosed(closed, std::sqrt(100 / air_psi));
+    claw_closed = closed;
+  }
+  if (claw.tilt_port) p3::setClawTilt(adi_acted[claw.tilt_port - 'A' + 1] ? claw.tilt_deg : 0);
+  bool wheels = p3::hasWheels();
+  if (wheels) {
+    wheelDrive3d();
+  } else {
+    takeDriveCommands();
+    double grip[2];
+    tireGrip(grip);
+    driveSide3d(0, grip[0], dt);
+    driveSide3d(1, grip[1], dt);
+  }
+
+  p3::step(dt);
+
+  double x, y, heading, tilt;
+  p3::chassisPose(x, y, heading, tilt);
+  true_x = x;
+  true_y = y;
+  true_heading = heading;
+  turn_rate = p3::turnRate();
+  touching = p3::touchingWall();
+  if (touching) contact_ms += dt * 1000.0;
+  if (tilt > 45 && tipped_at < 0 && recording) tipped_at = (now_ms - record_start) / 1000.0;
+
+  // Drive encoders measure the wheels
+  for (int s = 0; s < 2; s++) {
+    for (int32_t p : (s == 0 ? robot.left_ports : robot.right_ports)) {
+      MotorState& m = motors()[p];
+      if (wheels) {
+        m.raw_deg = p3::sideWheelAngle(s) * 180 / PI * drive_ratio;
+        m.rpm = p3::sideWheelRate(s) * 30 / PI * drive_ratio;
+        continue;
+      }
+      m.rpm = sides[s].wheel / robot.inches_per_motor_rev * 60.0;
+      m.raw_deg += m.rpm * 6.0 * dt;
+      driveMotorReport(m, sides[s].wheel);
+    }
+  }
+  if (wheels) {
+    // Tracking wheels on their pods: what they really rolled (slipping, scrubbing, bouncing as it happens), read
+    // through the code's idea of their size
+    int pod = 0;
+    auto track = [&](int32_t port, int k, double diameter) {
+      if (port < 0) return;
+      double travel = p3::podTravelIn(pod++) * tracker_gain[k];
+      TrackerState& t = trackers()[port];
+      t.deg += travel / (PI * diameter) * 360.0;
+      t.rpm = travel / dt / (PI * diameter) * 60.0;
+    };
+    track(robot.vertical_tracker_port, 0, robot.vertical_diameter_in);
+    track(robot.horizontal_tracker_port, 1, robot.horizontal_diameter_in);
+  }
+  // Tracking wheels measure how far the robot really moved where they're mounted: from where that spot is, not
+  // its velocity (pushing into a wall leaves velocity into it that the contacts then undo)
+  auto track = [&](int32_t port, p3::Vec spot, bool forward, double diameter, p3::Vec& last, bool& primed) {
+    if (port < 0 || wheels) return;
+    p3::Vec now = p3::pointPosition(spot);
+    p3::Vec moved = p3::intoRobotFrame({now.x - last.x, now.y - last.y, now.z - last.z});
+    double travel = trackerTravel(forward ? 0 : 1, primed ? (forward ? moved.y : moved.x) : 0, dt);
+    last = now;
+    primed = true;
+    TrackerState& t = trackers()[port];
+    t.deg += travel / (PI * diameter) * 360.0;
+    t.rpm = travel / dt / (PI * diameter) * 60.0;
+  };
+  track(robot.vertical_tracker_port, {robot.vertical_offset_in, 0, 0}, true, robot.vertical_diameter_in, tracker_last[0], tracker_primed[0]);
+  track(robot.horizontal_tracker_port, {0, -robot.horizontal_offset_in, 0}, false, robot.horizontal_diameter_in, tracker_last[1],
+        tracker_primed[1]);
+  for (auto& entry : imus()) entry.second.drift += imu_drift_dps * dt;
+
+  // Distance sensors: a new reading about every 33 msec, off whatever's really there (walls, goals, pins...)
+  for (auto& entry : distances()) {
+    DistanceState& d = entry.second;
+    if (!d.mounted || now_ms < d.next_sample) continue;
+    d.next_sample = now_ms + 33;
+    double inches = entry.first == claw.sensor_port - 1 ? p3::clawRangeIn(80)
+                                                        : p3::rayFromRobot({d.mount.x, d.mount.y, robot.body.sensor_height_in}, d.mount.angle_deg, 80);
+    takeDistanceReading(d, inches);
+  }
+  releaseDistanceReadings();
+}
+
+void physicsStep(double dt) {
+  if (world3d) {
+    physicsStep3d(dt);
+    return;
+  }
+  // Mechanisms with a body model; other mechanism motors: speed follows the command quickly, position integrates
+  for (Mech& k : mechs) stepMech(k, dt);
+  for (auto& entry : motors()) {
+    MotorState& m = entry.second;
+    if (m.drive || m.mech >= 0) continue;
+    double target = m.mode == 1 ? m.command / 12.0 * m.free_rpm : (m.mode == 2 ? m.command / 100.0 * m.free_rpm : 0);
+    double tau = (m.mode == 0 && m.stop_mode == 0) ? 0.4 : 0.05;
+    m.rpm += (target - m.rpm) * (1 - std::exp(-dt / tau));
+    m.raw_deg += m.rpm * 6.0 * dt;
+    m.applied_v = m.mode == 1 ? m.command : (m.mode == 2 ? m.command * 0.12 : 0);
+    m.current_a = std::fabs(m.applied_v / 12.0 - m.rpm / m.free_rpm) * CURRENT_LIMIT_A;
   }
 
   // Drive: friction, motor lag and current limit, wheel slip, scrub and skid (drive-model.h)
@@ -207,18 +761,15 @@ void physicsStep(double dt) {
     lateral = (s[0].ground - s[1].ground - s[2].ground + s[3].ground) / 4.0 * strafe_ratio * drive_model.tread_slip;
     w = (s[0].ground - s[1].ground + s[2].ground - s[3].ground) / 2.0 / robot.track_width_in * drive_model.turn_scrub;
   } else {
+    takeDriveCommands();
     for (int s = 0; s < 2; s++) {
-      int mode = DRIVE_BRAKE;
-      double volts = 0;
-      sideCommand(s == 0 ? robot.left_ports : robot.right_ports, mode, volts);
-      stepDriveSide(drive_model, sides[s], mode, volts, dt);
+      side_before[s] = sides[s];
+      stepDriveSide(side_model[s], sides[s], side_mode[s], side_volts[s], dt);
     }
     driveMotion(drive_model, sides[0], sides[1], robot.track_width_in, v, w, lateral);
   }
-  if (world.realistic) {
-    v *= 1 + gauss(0.01);
-    w *= 1 + gauss(0.01);
-  }
+  v *= 1 + gauss(real.error(real.accel_noise));
+  w *= 1 + gauss(real.error(real.accel_noise));
   if (strafe_port >= 0) {
     // H-drive: the strafe wheel pushes the robot sideways
     int mode = DRIVE_BRAKE;
@@ -227,24 +778,30 @@ void physicsStep(double dt) {
     stepDriveSide(drive_model, strafe_side, mode, volts, dt);
     lateral += strafe_side.ground * strafe_ratio * drive_model.tread_slip;
   }
-  if (world.realistic && (corner_ports.size() == 4 || strafe_port >= 0)) {
-    lateral *= 1 + gauss(0.01);
-  }
+  if (corner_ports.size() == 4 || strafe_port >= 0) lateral *= 1 + gauss(real.error(real.accel_noise));
   double avg = true_heading + w * dt / 2.0;
   double dx = (v * std::sin(avg) + lateral * std::cos(avg)) * dt;
   double dy = (v * std::cos(avg) - lateral * std::sin(avg)) * dt;
 
-  // Walls: the robot stops at the perimeter but its wheels keep spinning (encoders keep counting)
-  double limit = world.field_half_in - robot.robot_size_in / 2.0;
-  double new_x = std::max(-limit, std::min(limit, true_x + dx));
-  double new_y = std::max(-limit, std::min(limit, true_y + dy));
+  // Walls: the footprint can't go through them. Wheels pushing into one stall, or slip if pushed hard enough
+  double new_x = true_x + dx, new_y = true_y + dy, new_heading = true_heading + w * dt;
+  touching = resolveWalls(new_x, new_y, new_heading);
+  if (touching) contact_ms += dt * 1000.0;
   dx = new_x - true_x;
   dy = new_y - true_y;
+  double delta_heading = new_heading - true_heading;
   true_x = new_x;
   true_y = new_y;
-  double delta_heading = w * dt;
-  true_heading += delta_heading;
-  turn_rate = w;
+  true_heading = new_heading;
+  turn_rate = delta_heading / dt;
+  if (touching && corner_ports.size() != 4 && strafe_port < 0) {
+    // What each side's ground speed really was (driveMotion() run backward)
+    double mid = true_heading - delta_heading / 2;
+    double forward = (dx * std::sin(mid) + dy * std::cos(mid)) / dt / drive_model.tread_slip;
+    double spin = turn_rate * robot.track_width_in / 2 / drive_model.turn_scrub;
+    coupleToGround(sides[0], side_before[0], side_mode[0], side_volts[0], forward + spin, dt);
+    coupleToGround(sides[1], side_before[1], side_mode[1], side_volts[1], forward - spin, dt);
+  }
 
   // Drive encoders measure the wheels, not the robot
   if (corner_ports.size() == 4) {
@@ -259,6 +816,7 @@ void physicsStep(double dt) {
         MotorState& m = motors()[p];
         m.rpm = sides[s].wheel / robot.inches_per_motor_rev * 60.0;
         m.raw_deg += m.rpm * 6.0 * dt;
+        driveMotorReport(m, sides[s].wheel);
       }
     }
   }
@@ -273,13 +831,13 @@ void physicsStep(double dt) {
   double sideways_moved = dx * std::cos(avg) - dy * std::sin(avg);
   if (robot.vertical_tracker_port >= 0) {
     TrackerState& t = trackers()[robot.vertical_tracker_port];
-    double travel = forward_moved - robot.vertical_offset_in * delta_heading;
+    double travel = trackerTravel(0, forward_moved - robot.vertical_offset_in * delta_heading, dt);
     t.deg += travel / (PI * robot.vertical_diameter_in) * 360.0;
     t.rpm = travel / dt / (PI * robot.vertical_diameter_in) * 60.0;
   }
   if (robot.horizontal_tracker_port >= 0) {
     TrackerState& t = trackers()[robot.horizontal_tracker_port];
-    double travel = sideways_moved - robot.horizontal_offset_in * delta_heading;
+    double travel = trackerTravel(1, sideways_moved - robot.horizontal_offset_in * delta_heading, dt);
     t.deg += travel / (PI * robot.horizontal_diameter_in) * 360.0;
     t.rpm = travel / dt / (PI * robot.horizontal_diameter_in) * 60.0;
   }
@@ -287,30 +845,17 @@ void physicsStep(double dt) {
   // IMU drift
   for (auto& entry : imus()) entry.second.drift += imu_drift_dps * dt;
 
-  // Pose history for delayed sensors
-  int slot = hist_count % HISTORY;
-  hist_x[slot] = true_x;
-  hist_y[slot] = true_y;
-  hist_h[slot] = true_heading;
-  hist_count++;
-
-  // Distance sensors: a new reading about every 33 msec, from where the robot was ~40 msec ago
+  // Distance sensors: a new reading about every 33 msec, out distance_delay_ms later
   for (auto& entry : distances()) {
     DistanceState& d = entry.second;
     if (!d.mounted || now_ms < d.next_sample) continue;
     d.next_sample = now_ms + 33;
-    long back = std::min<long>(world.realistic ? 40 : 0, hist_count - 1);
-    int old = (int)((hist_count - 1 - back) % HISTORY);
-    double heading = hist_h[old];
-    double ox = d.mount.x * std::cos(heading) + d.mount.y * std::sin(heading);
-    double oy = -d.mount.x * std::sin(heading) + d.mount.y * std::cos(heading);
-    double beam = heading + d.mount.angle_deg * PI / 180.0;
-    double inches = castRay(hist_x[old] + ox, hist_y[old] + oy, std::sin(beam), std::cos(beam));
-    if (world.realistic) inches = inches * 1.012 + gauss(0.15 + 0.01 * inches);
-    double millimeters = inches * 25.4;
-    d.mm = (millimeters < 20 || millimeters > 2000) ? 9999 : millimeters;
-    d.stamp = (uint32_t)now_ms;
+    double ox = d.mount.x * std::cos(true_heading) + d.mount.y * std::sin(true_heading);
+    double oy = -d.mount.x * std::sin(true_heading) + d.mount.y * std::cos(true_heading);
+    double beam = true_heading + d.mount.angle_deg * PI / 180.0;
+    takeDistanceReading(d, castRay(true_x + ox, true_y + oy, std::sin(beam), std::cos(beam)));
   }
+  releaseDistanceReadings();
 }
 
 // ============================================================================
@@ -364,20 +909,60 @@ void recordSample() {
   s.my = frame_y - mcl_raw_x * std::sin(turn) + mcl_raw_y * std::cos(turn);
   s.lv = sideVolts(robot.left_ports);
   s.rv = sideVolts(robot.right_ports);
+  s.lift = -1;
+  s.arm = -1;
+  for (const Mech& k : mechs) (k.model.kind == MechanismModel::WINCH ? s.lift : s.arm) = k.height();
+  if (world3d && p3::hasLift()) s.lift = p3::carriageHeight() / (robot.body.lift.sensor_per_motor * robot.body.lift.in_per_sensor_deg);
+  if (world3d && p3::hasArm()) s.arm = p3::armAngleDeg();
+  s.touch = touching;
   samples.push_back(s);
 }
 
 std::string fmt(double value) { char buf[32]; std::snprintf(buf, sizeof(buf), "%.2f", value); return buf; }
+
+std::string readFile(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return "";
+  std::stringstream s;
+  s << in.rdbuf();
+  return s.str();
+}
+
+std::string base64(const std::string& data) {
+  static const char* table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((data.size() + 2) / 3 * 4);
+  for (size_t i = 0; i < data.size(); i += 3) {
+    uint32_t n = (uint8_t)data[i] << 16;
+    if (i + 1 < data.size()) n |= (uint8_t)data[i + 1] << 8;
+    if (i + 2 < data.size()) n |= (uint8_t)data[i + 2];
+    out += table[(n >> 18) & 63];
+    out += table[(n >> 12) & 63];
+    out += i + 1 < data.size() ? table[(n >> 6) & 63] : '=';
+    out += i + 2 < data.size() ? table[n & 63] : '=';
+  }
+  return out;
+}
+
+void replaceOnce(std::string& text, const std::string& marker, const std::string& with) {
+  size_t at = text.find(marker);
+  if (at != std::string::npos) text.replace(at, marker.size(), with);
+}
 
 void advanceTo(double target_ms) {
   while (now_ms < target_ms - 1e-9) {
     double step = std::min(1.0, target_ms - now_ms);
     physicsStep(step / 1000.0);
     now_ms += step;
+    sampleDevices();
     progress++;
     if (recording && now_ms >= next_record) {
       recordSample();
       next_record += 10;
+    }
+    if (recording && world3d && now_ms >= next_frame) {
+      p3::recordFrame((now_ms - record_start) / 1000.0);
+      next_frame += 1000.0 / 30;
     }
     if (recording && now_ms - record_start >= world.time_limit_s * 1000.0) finishRun("time limit");
   }
@@ -484,21 +1069,36 @@ bool threadRunning(int32_t id) {
 }
 
 void motorRegister(int32_t port, double free_rpm) { if (free_rpm > 0) motors()[port].free_rpm = free_rpm; }
-void motorVoltage(int32_t port, double volts) { MotorState& m = motors()[port]; m.mode = 1; m.command = std::max(-12.0, std::min(12.0, volts)); }
-void motorPercent(int32_t port, double percent) { MotorState& m = motors()[port]; m.mode = 2; m.command = std::max(-100.0, std::min(100.0, percent)); }
-void motorStop(int32_t port, int brake_mode) { MotorState& m = motors()[port]; m.mode = 0; m.command = 0; m.stop_mode = brake_mode < 0 ? m.stopping : brake_mode; }
-void motorSetStopping(int32_t port, int brake_mode) { motors()[port].stopping = brake_mode; }
+// A 0 V command stops the motor with its brake mode, like the real motor (move(0) holds with HOLD)
+void motorVoltage(int32_t port, double volts) {
+  MotorState& m = motors()[port];
+  if (volts == 0) { enterStop(m, m.stopping); return; }
+  m.mode = 1;
+  m.holding = false;
+  m.command = std::max(-12.0, std::min(12.0, volts));
+}
+void motorPercent(int32_t port, double percent) { MotorState& m = motors()[port]; m.mode = 2; m.holding = false; m.command = std::max(-100.0, std::min(100.0, percent)); }
+void motorStop(int32_t port, int brake_mode) { MotorState& m = motors()[port]; enterStop(m, brake_mode < 0 ? m.stopping : brake_mode); }
+void motorSetStopping(int32_t port, int brake_mode) {
+  MotorState& m = motors()[port];
+  m.stopping = brake_mode;
+  if (m.mode == 0) enterStop(m, brake_mode);  // A stopped motor switches to the new brake mode
+}
 void motorSetVelocity(int32_t port, double percent) { motors()[port].velocity_setting = percent; }
 double motorVelocitySetting(int32_t port) { return motors()[port].velocity_setting; }
-double motorPositionDeg(int32_t port) { MotorState& m = motors()[port]; return m.raw_deg - m.zero_deg; }
-void motorSetPositionDeg(int32_t port, double deg) { MotorState& m = motors()[port]; m.zero_deg = m.raw_deg - deg; }
-double motorRpm(int32_t port) { return motors()[port].rpm; }
+double motorPositionDeg(int32_t port) { MotorState& m = motors()[port]; return (held(m.next_data) ? m.seen_deg : m.raw_deg) - m.zero_deg; }
+void motorSetPositionDeg(int32_t port, double deg) { MotorState& m = motors()[port]; m.zero_deg = (held(m.next_data) ? m.seen_deg : m.raw_deg) - deg; }
+double motorRpm(int32_t port) { MotorState& m = motors()[port]; return held(m.next_data) ? m.seen_rpm : m.rpm; }
 double motorFreeRpm(int32_t port) { return motors()[port].free_rpm; }
+double motorCurrentMa(int32_t port) { return motors()[port].current_a * 1000.0; }
+double motorAppliedMv(int32_t port) { return motors()[port].applied_v * 1000.0; }
+double motorTorqueNm(int32_t port) { return motors()[port].torque_nm; }
 
 double imuRotationDeg(int32_t port) {
   ImuState& imu = imuAt(port);
   if (imu.calibrate_until > now_ms) return 0;
-  return (true_heading * 180.0 / PI - imu.zero_true_deg) * imu_scale_error + imu.drift + imu.offset;
+  double heading = held(imu.next_data) ? imu.seen_deg : true_heading * 180.0 / PI;
+  return (heading - imu.zero_true_deg) * imu_scale_error + imu.drift + imu.offset;
 }
 void imuSetRotationDeg(int32_t port, double deg) {
   ImuState& imu = imuAt(port);
@@ -513,12 +1113,18 @@ void imuCalibrate(int32_t port) {
   imu.calibrate_until = now_ms + 1000;
 }
 bool imuCalibrating(int32_t port) { return imuAt(port).calibrate_until > now_ms; }
-double imuRateDps(int32_t port) { (void)port; return turn_rate * 180.0 / PI; }
+double imuRateDps(int32_t port) { ImuState& imu = imuAt(port); return held(imu.next_data) ? imu.seen_rate : turn_rate * 180.0 / PI; }
 
-double rotationSensorDeg(int32_t port) { return trackers()[port].deg; }
-void rotationSensorSetDeg(int32_t port, double deg) { trackers()[port].deg = deg; }
-double rotationSensorRpm(int32_t port) { return trackers()[port].rpm; }
+double rotationSensorDeg(int32_t port) { TrackerState& t = trackers()[port]; return held(t.next_data) ? t.seen_deg : t.deg; }
+void rotationSensorSetDeg(int32_t port, double deg) {
+  TrackerState& t = trackers()[port];
+  double change = deg - rotationSensorDeg(port);
+  t.deg += change;
+  t.seen_deg += change;
+}
+double rotationSensorRpm(int32_t port) { TrackerState& t = trackers()[port]; return held(t.next_data) ? t.seen_rpm : t.rpm; }
 
+void adiWrite(int32_t port, bool value) { if (port >= 1 && port <= 8) adi_out[port] = value; }
 double distanceMm(int32_t port) { auto it = distances().find(port); return it == distances().end() ? 9999 : it->second.mm; }
 uint32_t distanceTimestamp(int32_t port) { auto it = distances().find(port); return it == distances().end() ? 0 : it->second.stamp; }
 
@@ -540,7 +1146,20 @@ void setup(const RobotSetup& robot_setup, const WorldSetup& world_setup, const B
   robot = robot_setup;
   world = world_setup;
   belief = belief_source;
-  rng.seed(world.seed);
+  real = world.realism;
+  world.realistic = real.on();
+  unsigned seed = world.seed;
+  noise_rng = RandomStream(seed, "noise");
+  tracker_rng = RandomStream(seed, "tracker slip");
+  device_rng = RandomStream(seed, "device timing");
+  piston_rng = RandomStream(seed, "pistons");
+  // Where the drive team really sets the robot down as the match starts (startRecording); RW believes the planned pose
+  {
+    RandomStream r(seed, "start");
+    start_dx = r.gauss(real.error(real.start_in));
+    start_dy = r.gauss(real.error(real.start_in));
+    start_dh = r.gauss(real.error(real.start_deg)) * PI / 180.0;
+  }
   true_x = world.start_x;
   true_y = world.start_y;
   true_heading = world.start_heading_deg * PI / 180.0;
@@ -548,8 +1167,6 @@ void setup(const RobotSetup& robot_setup, const WorldSetup& world_setup, const B
   frame_turn_deg = world.start_heading_deg;
   frame_x = world.start_x;
   frame_y = world.start_y;
-  for (int i = 0; i < HISTORY; i++) { hist_x[i] = true_x; hist_y[i] = true_y; hist_h[i] = true_heading; }
-  hist_count = 1;
   for (int32_t p : robot.left_ports) motors()[p].drive = true;
   for (int32_t p : robot.right_ports) motors()[p].drive = true;
   drive_model = robot.drive;
@@ -561,21 +1178,108 @@ void setup(const RobotSetup& robot_setup, const WorldSetup& world_setup, const B
     drive_model.kA = drive_model.kV * 0.13;
   }
   if (!world.realistic) {
-    // Ideal robot: no slip, scrub or skid
+    // Ideal robot: no slip, scrub or skid. The 3D world keeps the tires' grip limit: it's what stops the robot (no
+    // limit pushed it with any force it took to grip - a robot that brushed a wall got flung)
     drive_model.tread_slip = 1;
     drive_model.turn_scrub = 1;
     drive_model.lateral_skid = 0;
-    drive_model.traction_accel = 1e9;
+    if (!robot.use_3d) drive_model.traction_accel = 1e9;
   }
-  if (world.realistic) {
-    imu_scale_error = 0.996;      // Reads about 358.6 degrees per real turn
-    imu_drift_dps = 0.4 / 60.0;   // About 0.4 degrees per minute
+  // This run's drive: each side's power and friction, this field's grip and each tile's
+  {
+    RandomStream r(seed, "drive");
+    drive_model.traction_accel *= std::max(0.5, 1 + r.gauss(real.error(real.traction)));
+    for (int s = 0; s < 2; s++) {
+      side_model[s] = drive_model;
+      side_gain[s] = 1 + r.gauss(real.error(real.drive_gain));
+      side_model[s].kS *= std::max(0.0, 1 + r.gauss(real.error(real.drive_friction)));
+      next_command[s] = r.uniform(0, real.timing(real.command_period_ms));
+    }
+    for (auto& column : tile_grip)
+      for (double& grip : column) grip = std::max(0.5, 1 + r.gauss(real.error(real.tile_friction)));
   }
+  {
+    RandomStream r(seed, "tracking wheels");
+    for (double& gain : tracker_gain) gain = 1 + r.gauss(real.error(real.tracker_scale));
+  }
+  {
+    RandomStream r(seed, "imu");
+    imu_scale_error = 1 + real.error(real.imu_scale) + r.gauss(real.error(real.imu_scale_spread));
+    imu_drift_dps = r.gauss(real.error(real.imu_drift)) / 60.0;
+  }
+  {
+    RandomStream r(seed, "air");
+    air_psi = 100 - r.uniform(0, real.error(real.air_start_psi));
+  }
+  if (robot.has_body) {
+    // Mechanisms: their motors and sensor read 0 where they start, like at power-on
+    auto addMech = [](const MechanismModel& model) {
+      Mech k;
+      k.model = model;
+      for (int32_t p : model.ports) k.ports.push_back(std::abs(p) - 1);
+      if (model.sensor_port != 0) k.sensor = std::abs(model.sensor_port) - 1;
+      if (k.ports.empty()) return;
+      double free_rpm = motors()[k.ports[0]].free_rpm;
+      k.free_dps = free_rpm * 6.0;
+      k.stall = stallNm(model.motor_watts, free_rpm);
+      // WINCH: on the bottom with the string just taut. ARM: start_angle from the front stop
+      k.pos = model.kind == MechanismModel::WINCH ? model.slack_deg / 2 + 1e-6 : model.start_angle * model.ratio;
+      k.start = k.pos;
+      for (int32_t p : k.ports) {
+        MotorState& m = motors()[p];
+        m.mech = (int)mechs.size();
+        m.raw_deg = k.pos;
+        m.zero_deg = k.pos;
+      }
+      mechs.push_back(k);
+    };
+    if (robot.body.has_lift) addMech(robot.body.lift);
+    if (robot.body.has_arm) addMech(robot.body.arm);
+  }
+  // Distance sensors, each with its own error this run
+  RandomStream distance_rng(seed, "distance sensors");
+  auto sensorError = [&](DistanceState& d) {
+    d.scale = 1 + real.error(real.distance_scale) + distance_rng.gauss(real.error(real.distance_spread));
+    d.offset_in = distance_rng.gauss(real.error(real.distance_offset_mm)) / 25.4;
+  };
   for (const DistanceMount& mount : robot.distance_sensors) {
     DistanceState& d = distances()[mount.port];
     d.mount = mount;
     d.mounted = true;
     d.next_sample = (mount.port % 4) * 8;  // Sensors don't all update on the same msec
+    sensorError(d);
+  }
+  if (robot.use_3d) {
+    p3::WorldOptions options;
+    options.field_half_in = world.field_half_in;
+    options.game_objects = world.override_field;
+    options.field_turn_deg = robot.body.field_turn_deg;
+    options.start_x = world.start_x;
+    options.start_y = world.start_y;
+    options.start_heading = world.start_heading_deg * PI / 180.0;
+    options.seed = world.seed;
+    options.realism = real;
+    if (robot.vertical_tracker_port >= 0) options.pods.push_back({robot.vertical_offset_in, 0, true, robot.vertical_diameter_in});
+    if (robot.horizontal_tracker_port >= 0) options.pods.push_back({0, -robot.horizontal_offset_in, false, robot.horizontal_diameter_in});
+    options.field_file = robot.sim_dir + "/field-override.bin";
+    std::string error;
+    if (!p3::setup(robot.body, options, robot.sim_dir + "/robot-shapes.txt", error)) {
+      std::fprintf(stderr, "3D world: %s\n", error.c_str());
+      std::exit(1);
+    }
+    world3d = true;
+    if (p3::hasWheels()) {
+      // The wheels grip the tiles as hard as the drive model's best launch (traction_accel of the robot's weight)
+      p3::setTireGrip(drive_model.traction_accel / 386.09, tileGrip);
+      const BodyModel& b = robot.body;
+      drive_ratio = b.drive_ratio > 0 ? b.drive_ratio : PI * b.wheels[0].diameter / robot.inches_per_motor_rev;
+    }
+    if (robot.body.claw.sensor_port > 0) {
+      DistanceState& d = distances()[robot.body.claw.sensor_port - 1];
+      d.mounted = true;
+      d.next_sample = 4;
+      sensorError(d);
+    }
   }
   if (world.override_field) {
     // Override (2026-27): 9 goals, corner loaders on the red (left) and blue (right) walls,
@@ -611,7 +1315,56 @@ void setCompetition(bool enabled, bool autonomous) {
   comp_auton = autonomous;
 }
 
+// The robot meant for the planned start pose, set down at (x, y, heading) instead: kept out of the walls where they
+// really are, and against any wall it's planned against (the drive team pushes it up to the wall)
+void fitAgainstWalls(double plan_x, double plan_y, double plan_heading, double& x, double& y, double heading) {
+  double hw = robot.has_body ? robot.body.width_in / 2 : robot.robot_size_in / 2;
+  double hl = robot.has_body ? robot.body.length_in / 2 : robot.robot_size_in / 2;
+  // How far the footprint reaches toward each wall (+y, +x, -y, -x): its furthest corner
+  auto reach = [&](double cx, double cy, double h, double out[4]) {
+    double c = std::cos(h), s = std::sin(h);
+    for (int k = 0; k < 4; k++) out[k] = -1e9;
+    for (int i = -1; i <= 1; i += 2)
+      for (int j = -1; j <= 1; j += 2) {
+        double wx = cx + i * hw * c + j * hl * s, wy = cy - i * hw * s + j * hl * c;
+        out[0] = std::max(out[0], wy);
+        out[1] = std::max(out[1], wx);
+        out[2] = std::max(out[2], -wy);
+        out[3] = std::max(out[3], -wx);
+      }
+  };
+  double plan[4], now[4];
+  reach(plan_x, plan_y, plan_heading, plan);
+  reach(x, y, heading, now);
+  const double out[4][2] = {{0, 1}, {1, 0}, {0, -1}, {-1, 0}};
+  for (int k = 0; k < 4; k++) {
+    double plan_gap = world.field_half_in - plan[k];                                     // Planned: room to the wall
+    double gap = world.field_half_in + (world3d ? p3::wallShift(k) : 0) - now[k];       // Set down: room to where it is
+    double push = plan_gap < 0.25 ? gap - plan_gap : std::min(0.0, gap);  // Against it: just as close; else not into it
+    x += out[k][0] * push;
+    y += out[k][1] * push;
+  }
+}
+
 void startRecording(const std::string& name, const std::string& viewer, const std::string& output) {
+  // The drive team sets the robot on its start pose as the match starts, wherever it got nudged before - give or take
+  // how well they line it up
+  double plan_heading = world.start_heading_deg * PI / 180.0;
+  double x = world.start_x + start_dx, y = world.start_y + start_dy, heading = plan_heading + start_dh;
+  fitAgainstWalls(world.start_x, world.start_y, plan_heading, x, y, heading);
+  if (world3d) {
+    p3::placeRobot(x, y, heading);
+    tracker_primed[0] = tracker_primed[1] = false;  // Not a move the tracking wheels see
+    double tilt;
+    p3::chassisPose(true_x, true_y, true_heading, tilt);  // The IMU reads it from here on
+  } else {
+    true_x = x;
+    true_y = y;
+    true_heading = heading;
+    for (DriveSide& side : sides) side = DriveSide();
+    turn_rate = 0;
+  }
+  for (auto& entry : imus()) entry.second.seen_deg = true_heading * 180.0 / PI;  // Its held reading is from before the move
   run_name = name;
   viewer_path = viewer;
   output_path = output;
@@ -644,17 +1397,27 @@ void startRecording(const std::string& name, const std::string& viewer, const st
   for (char c : run_name) { if (c == '"' || c == '\\') data << '\\'; data << c; }
   data << "\",\"reason\":\"" << reason << "\",\"limit\":" << fmt(world.time_limit_s)
        << ",\"half\":" << fmt(world.field_half_in) << ",\"size\":" << fmt(robot.robot_size_in)
+       << ",\"width\":" << fmt(robot.has_body ? robot.body.width_in : robot.robot_size_in)
+       << ",\"length\":" << fmt(robot.has_body ? robot.body.length_in : robot.robot_size_in)
+       << ",\"liftTop\":" << fmt(robot.has_body && robot.body.has_lift ? robot.body.lift.top_deg : 0)
+       << ",\"armBack\":" << fmt(robot.has_body && robot.body.has_arm ? robot.body.arm.back_stop : 0)
+       << ",\"armLevel\":" << fmt(robot.has_body && robot.body.has_arm ? robot.body.arm.level_angle : 0)
        << ",\"override\":" << (world.override_field ? "true" : "false")
        << ",\"realistic\":" << (world.realistic ? "true" : "false")
        << ",\"start\":[" << fmt(world.start_x) << "," << fmt(world.start_y) << "," << fmt(world.start_heading_deg) << "]"
        << ",\"maxError\":" << fmt(max_error) << ",\"maxErrorT\":" << fmt(max_error_t)
-       << ",\"endError\":" << fmt(end_error) << ",\"endHeadingError\":" << fmt(end_heading_error)
-       << ",\"samples\":[";
+       << ",\"endError\":" << fmt(end_error) << ",\"endHeadingError\":" << fmt(end_heading_error);
+  if (world3d) {
+    std::string glb = robot.body.cad_file.empty() ? "" : readFile(robot.sim_dir + "/" + robot.body.cad_file);
+    data << ",\"world3d\":" << p3::json(glb.empty() ? "" : base64(glb));
+  }
+  data << ",\"samples\":[";
   for (size_t i = 0; i < samples.size(); i++) {
     const Sample& s = samples[i];
     data << (i ? "," : "") << "[" << fmt(s.t) << "," << fmt(s.tx) << "," << fmt(s.ty) << "," << fmt(s.th) << ","
          << fmt(s.bx) << "," << fmt(s.by) << "," << fmt(s.bh) << "," << (s.moving ? 1 : 0) << ","
-         << (s.mcl ? 1 : 0) << "," << fmt(s.mx) << "," << fmt(s.my) << "," << fmt(s.lv) << "," << fmt(s.rv) << "]";
+         << (s.mcl ? 1 : 0) << "," << fmt(s.mx) << "," << fmt(s.my) << "," << fmt(s.lv) << "," << fmt(s.rv) << ","
+         << fmt(s.lift) << "," << fmt(s.arm) << "," << (s.touch ? 1 : 0) << "]";
   }
   data << "]}";
 
@@ -667,6 +1430,13 @@ void startRecording(const std::string& name, const std::string& viewer, const st
     std::string marker = "/*SIM_DATA*/null";
     size_t at = html.find(marker);
     if (at != std::string::npos) html.replace(at, marker.size(), data.str());
+    // three.js, inlined so the replay works offline from a file (browsers won't load modules from file://)
+    const std::pair<const char*, const char*> libraries[] = {
+        {"__THREE_URL__", "three.module.min.js"}, {"__ORBIT_URL__", "OrbitControls.js"}, {"__GLTF_URL__", "GLTFLoader.js"}};
+    for (auto& library : libraries) {
+      std::string code = readFile(robot.sim_dir + "/vendor/" + library.second);
+      if (!code.empty()) replaceOnce(html, library.first, "data:text/javascript;base64," + base64(code));
+    }
     std::ofstream out(output_path);
     if (out) { out << html; wrote = true; }
   }
@@ -678,6 +1448,9 @@ void startRecording(const std::string& name, const std::string& viewer, const st
     std::printf("  RW thought it was  x %7.2f  y %7.2f  heading %7.2f  (off by %.2f in, %.2f deg)\n", last.bx, last.by, last.bh, end_error, end_heading_error);
     std::printf("  RW's own numbers   x_pos %.2f  y_pos %.2f  heading %.2f\n", last.raw_x, last.raw_y, last.raw_h);
     std::printf("  Largest position error during the run: %.2f in at %.2f s\n", max_error, max_error_t);
+    std::printf("  Touching a wall for %.2f s\n", contact_ms / 1000.0);
+    if (tipped_at >= 0) std::printf("  Robot tipped over at %.2f s\n", tipped_at);
+    if (world3d) std::printf("  Field: %s\n", p3::scoreSummary().c_str());
   }
   if (wrote) std::printf("  Replay: %s\n", output_path.c_str());
   else std::printf("  Could not write the replay (viewer %s, output %s)\n", viewer_path.c_str(), output_path.c_str());

@@ -24,8 +24,8 @@ void runAutonomous() {
   // Runs the routine picked on the Brain screen (or with the controller arrows while disabled).
   // Add routines to the list in runPreAutonomous() below.
   telemetry.autonStart(selectedAutonName());
-  // runSelectedAuton();
-  sawp();
+  runSelectedAuton();
+  // sawp();
   // skillz();
   // sawp_alliance_onepin();
   telemetry.autonEnd();
@@ -42,9 +42,11 @@ double stick(pros::controller_analog_e_t axis) {
 //   R1        toggle Front <-> Back (pre-selects when not at a level; switches side at current level when at one)
 //   DOWN      driver score - drop active mode's driverScoreDrop, open the claw, then all the way down to ZERO
 //   RIGHT     LOADING - lift to LOADING_HEIGHT, arm all the way back
-//   B         matchload - open the claw, flip claw angle piston (port H) on, lift to MATCHLOADING_HEIGHT (180), and
-//             swing arm to FRONT_ANGLE. Again in the same mode: auto-close on the next pin and lift out
-//   UP        same as B, with claw angle piston (port H) off
+//   B         matchload - open the claw, flip claw angle piston (port H) on, lift to MATCHLOADING_HEIGHT. The arm goes
+//             85% of the way down, waits for the lift to get there, then keeps pushing down slowly
+//             (matchloadArmPushPower), past where it starts. Again in the same mode: auto-close on the next pin and
+//             lift out
+//   UP        same as B, with claw angle piston (port H) off, and the arm goes to FRONT_ANGLE and holds there
 //   X / A     raw lift up / down (hold)
 //   Y         open / close the claw
 // Other buttons
@@ -57,11 +59,11 @@ void runDriver() {
 
   auto pressed = [](pros::controller_digital_e_t button) { return controller_1.get_digital_new_press(button); };
   auto held = [](pros::controller_digital_e_t button) { return controller_1.get_digital(button); };
-  auto matchload = [](bool angled) {
+  auto matchload = [](bool angled, bool pushArm) {
     bool again = lift.atMatchload(0) && clawPivotPiston.get() == angled;
     claw.open();
     clawPivotPiston.set(angled);
-    lift.matchloadDriver(0);
+    lift.matchloadDriver(0, pushArm);
     if (again) claw.driverAutoclose(5000);
   };
 
@@ -74,8 +76,8 @@ void runDriver() {
     if (pressed(pros::E_CONTROLLER_DIGITAL_R1)) lift.toggleFrontBack();
     if (pressed(pros::E_CONTROLLER_DIGITAL_DOWN)) lift.driverScore();
     if (pressed(pros::E_CONTROLLER_DIGITAL_RIGHT)) lift.set(Lift::LOADING);
-    if (pressed(pros::E_CONTROLLER_DIGITAL_B)) matchload(true);
-    if (pressed(pros::E_CONTROLLER_DIGITAL_UP)) matchload(false);
+    if (pressed(pros::E_CONTROLLER_DIGITAL_B)) matchload(true, true);
+    if (pressed(pros::E_CONTROLLER_DIGITAL_UP)) matchload(false, false);
     if (pressed(pros::E_CONTROLLER_DIGITAL_Y)) claw.toggle();
 
     // Toggle motor - runs while LEFT is held
@@ -243,6 +245,7 @@ void runPreAutonomous() {
   // startMcl();
 
   // Autonomous routines for the selector, in the order they appear on the Brain screen
+  addRoutine("Skills V2", skillsV2);
   addRoutine("Skills", skillz);
   addRoutine("SAWP", sawp);
   addRoutine("Tuning Test", exampleAuton);

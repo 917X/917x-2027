@@ -24,6 +24,9 @@ namespace rwsim {
   void motorSetPositionDeg(int32_t port, double deg);
   double motorRpm(int32_t port);
   double motorFreeRpm(int32_t port);
+  double motorCurrentMa(int32_t port);  // What the motor's drawing, its applied voltage, and its output torque
+  double motorAppliedMv(int32_t port);
+  double motorTorqueNm(int32_t port);
 
   // Sensors
   double imuRotationDeg(int32_t port);
@@ -36,6 +39,9 @@ namespace rwsim {
   double rotationSensorRpm(int32_t port);
   double distanceMm(int32_t port);
   uint32_t distanceTimestamp(int32_t port);
+
+  // Three-wire outputs (pistons): port 1-8 (A-H)
+  void adiWrite(int32_t port, bool value);
 
   // Competition
   bool competitionEnabled();

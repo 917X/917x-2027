@@ -1,3 +1,7 @@
 # Made when you run the simulator (run-sim.sh) or the profile fitter (fit-profile.sh)
 build/
 out/
+# Jolt Physics, downloaded and built by run-sim.sh
+deps/
+# Made from the CAD by import-cad.py
+robot-shapes.txt

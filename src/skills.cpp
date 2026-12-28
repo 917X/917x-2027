@@ -94,6 +94,7 @@ constexpr int STOPPED_MS = 60;  // back-in: under STOPPED_IPS this long counts a
 constexpr double STOPPED_IPS = 1.5;
 constexpr double GRAB_TOLERANCE_IN = 2.0;  // closes this close to loader contact if the sensor hasn't already
 constexpr double ARM_DOWN_TOLERANCE = 5;   // arm degrees from FRONT_ANGLE that count as down for the loader
+constexpr double ARM_HOME_AFTER_IN = 2;    // backing off the toggle, this far before the arm starts homing
 
 // ---------------------------------------------------------------------------
 // Motion helpers
@@ -489,7 +490,12 @@ void skillz() {
   togglePiston.set(false);
   driveChassis(6.0, 6.0);  // 50% power (6 V of 12 V max) forward into the wall while the toggle drops
   pros::delay(300);
-  driveTo(-6, 700, true, 7);  // -> (0, -57, 180)
+  // Back off -> (0, -57, 180).  The arm starts at the back: once it's clear of the wall it homes against its down stop,
+  // through the backup and the turn below
+  startMove({Move::DRIVE, -6, 0, 0, 0, 700, 7, true});
+  waitUntilTraveled(ARM_HOME_AFTER_IN);
+  lift.homeArm();
+  waitForMotion();
   togglePiston.set(true);
 
   // Lift up a little first so the arm/claw clears, bring the arm out, then lower back to preload height (520)
@@ -497,7 +503,7 @@ void skillz() {
   lift.setHeight(650);
   lift.waitUntilCompletion(500);
   clawPivotPiston.set(true);
-  lift.setPivot(65);
+  lift.setPivot(65);  // goes there once the arm's homed - nothing waits for it
   pros::delay(200);
   lift.setHeight(520);  // raised higher to clear peg cleanly before dropping (was 400)
   moveToPoint(0, -48, -1, 1000, true, 8);  // drive backwards to (0, -48)

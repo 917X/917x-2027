@@ -24,6 +24,7 @@ extern DistReset distReset;  // distance resets that log - not called anywhere y
 // Your autonomous routines (src/rw-autons.cpp, src/skills.cpp, src/sawp.cpp). Add each one to the selector in
 // src/rw-user.cpp
 void skillz();
+void skillsV2();  // src/skills_v2.cpp
 void old_skills();
 void sawp();
 void sawp_alliance_onepin();  // src/sawp_alliance_onepin.cpp - not in the selector

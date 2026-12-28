@@ -56,9 +56,14 @@ struct Options {
   std::string auton;
   std::string profile = "sim/robot-profile.txt";
   bool use_profile = true;
+  std::string body = "sim/robot-body.txt";
+  bool use_body = true;
+  bool flat = false;
   std::string viewer = "sim/viewer.html";
   std::string output;
   rwsim::WorldSetup world;
+  double realism = -1;  // --realism / --ideal (-1: robot-body.txt's realism.level, or 1)
+  int detail = -1;      // --detail (-1: robot-body.txt's detail)
   double robot_size = 15;
   bool list = false;
 };
@@ -66,13 +71,21 @@ struct Options {
 void usage() {
   std::printf(
     "Usage: sh sim/run-sim.sh [auton name] [options]\n"
+    "       sh sim/run-sim.sh --serve [auton name] [options] [--port 8765] [--no-open]\n"
+    "                         Live tuning in the browser: rerun from the page, or when you save code\n"
     "  --list                 List the autons added with addAuton()\n"
     "  --start X,Y,HEADING    Where the robot starts (field-centered inches, compass degrees)\n"
     "  --time SECONDS         Stop after this long (default 15, use 60 for skills)\n"
-    "  --ideal                No wheel slip, IMU error, or sensor noise\n"
+    "  --realism LEVEL        Run-to-run variation (sim/realism.h): 0 = none, 1 = realistic (default), 2 = twice as bad\n"
+    "  --ideal                The ideal robot: --realism 0 (no slip, sensor error, noise or delays; a perfect field)\n"
     "  --walls                Empty field (no Override goals, loaders, or stacks)\n"
-    "  --size INCHES          Robot size for wall collisions (default 15)\n"
-    "  --seed N               Random seed for slip and noise\n"
+    "  --size INCHES          Robot size for wall collisions without a body file (default 15)\n"
+    "  --body FILE            Robot footprint and mechanisms (default sim/robot-body.txt if it exists)\n"
+    "  --no-body              Ignore the body file: a --size square robot, mechanism motors spin freely\n"
+    "  --flat                 The old flat model instead of the 3D world (no game objects, no claw)\n"
+    "  --detail N             3D robot: 0 = one chassis on a tire model, 1 = wheels, tracking pods and lift stages as\n"
+    "                         their own bodies, 2 = 1 plus every omni roller (default: robot-body.txt's detail)\n"
+    "  --seed N               Random seed: which run (field setup, sensor errors, noise...). Same seed, same run\n"
     "  --profile FILE         Robot profile from fit-profile (default sim/robot-profile.txt if it exists)\n"
     "  --no-profile           Ignore the robot profile and use the default robot\n"
     "  --out FILE             Where to write the replay\n");
@@ -93,13 +106,18 @@ Options parse(int argc, char** argv) {
     if (arg == "--list") opt.list = true;
     else if (arg == "--start") { if (!parseStart(next("--start"), opt.world)) { std::fprintf(stderr, "--start needs X,Y,HEADING\n"); std::exit(1); } }
     else if (arg == "--time") opt.world.time_limit_s = std::atof(next("--time"));
-    else if (arg == "--ideal") opt.world.realistic = false;
+    else if (arg == "--ideal") opt.realism = 0;
+    else if (arg == "--realism") opt.realism = std::max(0.0, std::atof(next("--realism")));
     else if (arg == "--walls") opt.world.override_field = false;
     else if (arg == "--size") opt.robot_size = std::atof(next("--size"));
     else if (arg == "--seed") opt.world.seed = (unsigned)std::atoi(next("--seed"));
     else if (arg == "--out") opt.output = next("--out");
     else if (arg == "--profile") opt.profile = next("--profile");
     else if (arg == "--no-profile") opt.use_profile = false;
+    else if (arg == "--body") opt.body = next("--body");
+    else if (arg == "--no-body") opt.use_body = false;
+    else if (arg == "--flat") opt.flat = true;
+    else if (arg == "--detail") opt.detail = std::atoi(next("--detail"));
     else if (arg == "--viewer") opt.viewer = next("--viewer");
     else if (arg == "--help" || arg == "-h") { usage(); std::exit(0); }
     else if (!arg.empty() && arg[0] == '-') { std::fprintf(stderr, "Unknown option %s\n", arg.c_str()); usage(); std::exit(1); }
@@ -147,6 +165,17 @@ int main(int argc, char** argv) {
   // A fitted robot profile, if there is one (otherwise a typical drive for these motors and wheels)
   bool from_profile = opt.use_profile && rwsim::loadDriveModel(opt.profile.c_str(), robot.drive);
   robot.drive_from_profile = from_profile;
+  // The robot's footprint and mechanisms, if there's a body file
+  robot.has_body = opt.use_body && rwsim::loadBodyModel(opt.body.c_str(), robot.body);
+  robot.use_3d = robot.has_body && !opt.flat;
+  if (robot.has_body) opt.world.realism = robot.body.realism;
+  if (opt.detail >= 0) robot.body.detail = opt.detail;
+  if (opt.realism >= 0) opt.world.realism.level = opt.realism;
+  opt.world.realistic = opt.world.realism.on();
+  {
+    size_t slash = opt.viewer.find_last_of('/');
+    robot.sim_dir = slash == std::string::npos ? "." : opt.viewer.substr(0, slash);
+  }
 
   rwsim::BeliefSource belief;
   belief.x = &x_pos;
@@ -164,6 +193,10 @@ int main(int argc, char** argv) {
   // A holonomic drive or H-drive, if runPreAutonomous() set one up
   std::string drive_type = "tank drive";
   double strafe_ratio = (strafe_distance_in > 0 ? strafe_distance_in : wheel_distance_in) / wheel_distance_in;
+  if (robot.use_3d && (holonomicMotor(0) || hDriveMotor())) {
+    std::fprintf(stderr, "The 3D world only drives tank drives so far - run with --flat for this robot.\n");
+    std::_Exit(1);
+  }
   if (holonomicMotor(0)) {
     std::vector<int32_t> corners;
     for (int i = 0; i < 4; i++) corners.push_back(holonomicMotor(i)->index());
@@ -201,11 +234,21 @@ int main(int argc, char** argv) {
   }
 
   std::string output = opt.output.empty() ? "sim/out/" + fileName(name) + ".html" : opt.output;
+  char realism[48];
+  if (opt.world.realistic) std::snprintf(realism, sizeof(realism), "realism %g, seed %u", opt.world.realism.level, opt.world.seed);
+  else std::snprintf(realism, sizeof(realism), "ideal");
   std::printf("Simulating \"%s\" from x %.1f, y %.1f, heading %.1f (%s, %s field, %.0f s limit)\n", name.c_str(),
-              opt.world.start_x, opt.world.start_y, opt.world.start_heading_deg,
-              opt.world.realistic ? "realistic" : "ideal", opt.world.override_field ? "Override" : "empty",
-              opt.world.time_limit_s);
+              opt.world.start_x, opt.world.start_y, opt.world.start_heading_deg, realism,
+              opt.world.override_field ? "Override" : "empty", opt.world.time_limit_s);
   std::printf("Robot: %s, %s\n", drive_type.c_str(), from_profile ? ("fitted profile " + opt.profile).c_str() : "default drive (no robot profile)");
+  if (robot.has_body) {
+    const rwsim::BodyModel& b = robot.body;
+    std::printf("Body: %s - %.1f x %.1f in, %.1f lb%s%s, %s\n", opt.body.c_str(), b.width_in, b.length_in, b.mass_lb,
+                b.has_lift ? ", winch lift" : "", b.has_arm ? ", geared arm" : "",
+                robot.use_3d ? (b.cad_file.empty() ? "3D world, plain robot (no CAD)" : ("3D world, CAD " + b.cad_file).c_str()) : "flat model");
+  } else {
+    std::printf("Body: %.1f in square, mechanism motors spin freely (no body file)\n", opt.robot_size);
+  }
   std::fflush(stdout);
 
   rwsim::startRecording(name, opt.viewer, output);

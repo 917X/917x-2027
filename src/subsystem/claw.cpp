@@ -32,7 +32,8 @@ void Claw::update() {
       else
         lift.set(liftAfter);
     }
-    if (raiseArm && lift.state() == Lift::MATCHLOADING) lift.setHeight(240);  // lift straight to L2 after grabbing matchload
+    // Up a little after grabbing a matchload
+    if (raiseArm && lift.state() == Lift::MATCHLOADING) lift.setHeight(lift.MATCHLOADING_HEIGHT + lift.MATCHLOAD_GRAB_RISE);
     return;
   }
 

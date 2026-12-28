@@ -11,6 +11,7 @@
     --tile: #e8ebf0; --tile-line: #cbd2dc; --wall: #4a5363;
     --true: #1f6feb; --belief: #d9480f; --mcl: #2b8a3e; --robot: rgba(31, 111, 235, 0.16);
     --goal: #3d4350; --red: #e03131; --blue: #1c7ed6; --stack: #f2b705; --good: #2b8a3e; --warn: #c92a2a;
+    --ghost: #9a82b8; --point: #c2255c;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
@@ -18,6 +19,7 @@
       --tile: #1f252f; --tile-line: #2e3644; --wall: #8a94a6;
       --true: #5ea8ff; --belief: #ff8a4c; --mcl: #63d47a; --robot: rgba(94, 168, 255, 0.18);
       --goal: #aab2c0; --red: #ff6b6b; --blue: #4dabf7; --stack: #f5c542; --good: #63d47a; --warn: #ff6b6b;
+      --ghost: #b49fd0; --point: #f06595;
     }
   }
   :root[data-theme="dark"] {
@@ -25,6 +27,7 @@
     --tile: #1f252f; --tile-line: #2e3644; --wall: #8a94a6;
     --true: #5ea8ff; --belief: #ff8a4c; --mcl: #63d47a; --robot: rgba(94, 168, 255, 0.18);
     --goal: #aab2c0; --red: #ff6b6b; --blue: #4dabf7; --stack: #f5c542; --good: #63d47a; --warn: #ff6b6b;
+    --ghost: #b49fd0; --point: #f06595;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
@@ -54,11 +57,80 @@
   .bar i { position: absolute; top: 0; bottom: 0; background: var(--true); }
   .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
   code { background: var(--tile); padding: 1px 5px; border-radius: 4px; }
+  /* 3D replay (shown once three.js has loaded; without it the page keeps the 2D layout) */
+  .has3d .field-wrap { flex: 3 1 560px; max-width: none; }
+  @media (min-width: 920px) { .has3d .field-wrap { position: sticky; top: 8px; } }
+  .has3d aside { flex: 1 1 280px; max-width: 400px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+  .seg { display: inline-flex; }
+  .seg button { border-radius: 0; margin-left: -1px; }
+  .seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .seg button:last-child { border-radius: 0 6px 6px 0; }
+  .seg button.on { background: var(--true); border-color: var(--true); color: #fff; }
+  .toolbar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .toolbar .hint { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .stage { position: relative; border-radius: 6px; overflow: hidden; }
+  .stage canvas { height: 100%; }
+  .tip { position: absolute; pointer-events: none; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font-size: 12px; white-space: nowrap; }
+  .events { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow-y: auto; position: relative; font-variant-numeric: tabular-nums; }
+  .events li { display: grid; grid-template-columns: 4.2em 1fr; gap: 8px; padding: 2px 6px; border-radius: 4px; cursor: pointer; }
+  .events li .t { color: var(--muted); text-align: right; }
+  .events li.future { color: var(--muted); }
+  .events li.now { background: var(--tile); font-weight: 600; box-shadow: inset 3px 0 var(--true); }
+  [hidden] { display: none !important; }
+  /* Collapsible cards */
+  details.card > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 6px; }
+  details.card > summary::-webkit-details-marker { display: none; }
+  details.card > summary::before { content: ""; align-self: center; border: 4px solid transparent; border-left: 6px solid var(--muted); border-right: 0; transition: transform 0.12s; }
+  details.card[open] > summary::before { transform: rotate(90deg); }
+  details.card > summary h2 { margin: 0; }
+  details.card[open] > summary { margin-bottom: 8px; }
+  summary .sum { margin-left: auto; color: var(--muted); font-size: 12px; }
+  /* Field point and copy targets */
+  #field { cursor: crosshair; }
+  .copy { cursor: copy; border-radius: 4px; padding: 0 3px; margin: 0 -3px; }
+  .copy:hover { background: var(--tile); }
+  .copied { box-shadow: 0 0 0 2px var(--good); }
+  .copied::after { content: "  copied"; color: var(--good); font: 11px system-ui, sans-serif; }
+  .note { color: var(--muted); font-size: 12px; }
+  .err { color: var(--warn); }
+  .err:empty { display: none; }
+  .snips { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: start; margin-top: 8px; }
+  .snips .k { color: var(--muted); padding-top: 3px; }
+  .snipcol { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .snipcol button, .mono, pre.log, .settings .key, .settings input { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .snipcol button { text-align: left; padding: 3px 8px; }
+  .legend label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+  /* Live tuning */
+  .live { font-size: 12px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+  .live.on { color: var(--good); border-color: var(--good); }
+  .form { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; }
+  .form label { color: var(--muted); }
+  .form select { width: 100%; }
+  .controls label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  input[type=text], input[type=number] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; width: 100%; min-width: 0; }
+  button.primary { background: var(--true); border-color: var(--true); color: #fff; font-weight: 600; }
+  button:disabled, input:disabled, select:disabled { opacity: 0.5; cursor: default; }
+  .state { font-weight: 650; text-transform: capitalize; }
+  .state.idle { color: var(--good); } .state.building, .state.running { color: var(--true); } .state.failed { color: var(--warn); } .state.off { color: var(--muted); }
+  #logBox { margin-top: 8px; }
+  #logBox > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  pre.log { margin: 6px 0 0; max-height: 280px; overflow: auto; padding: 8px; border-radius: 6px; background: var(--tile); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .settings .sec { color: var(--muted); font-size: 12px; margin: 10px 0 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+  .settings .sec:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+  .settings .row { display: grid; grid-template-columns: minmax(0, 1fr) 8em; gap: 0 8px; align-items: center; padding: 2px 4px; margin: 0 -4px; border-radius: 4px; }
+  .settings .row.changed { background: color-mix(in srgb, var(--stack) 24%, transparent); }
+  .settings .key { overflow-wrap: anywhere; }
+  .settings input { padding: 2px 6px; }
+  .settings .cm { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+  .badge { display: inline-block; font: 600 9.5px/1.5 system-ui, sans-serif; letter-spacing: 0.04em; padding: 0 4px; border-radius: 3px; background: var(--stack); color: #1c2230; margin-left: 5px; vertical-align: 1px; }
+  .applybar { position: sticky; bottom: 0; background: var(--panel); padding: 8px 0 2px; margin-top: 4px; }
 </style>
+<script type="importmap">{"imports":{"three":"__THREE_URL__","three-orbit":"__ORBIT_URL__","three-gltf":"__GLTF_URL__"}}</script>
 </head>
 <body>
 <script>
-const SIM = /*SIM_DATA*/null;
+var SIM = /*SIM_DATA*/null;
 </script>
 <header>
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="30" height="30" aria-hidden="true" class="logo"><title>RW-Template</title><defs><linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2026"/><stop offset="1" stop-color="#0f1115"/></linearGradient><linearGradient id="chrome" gradientUnits="userSpaceOnUse" x1="80" y1="420" x2="480" y2="90"><stop offset="0" stop-color="#8b9099"/><stop offset="0.6" stop-color="#d9dadd"/><stop offset="1" stop-color="#ffffff"/></linearGradient><pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><circle cx="16" cy="16" r="1.5" fill="#ffffff" fill-opacity="0.06"/></pattern><filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="8" result="b"/><feComponentTransfer in="b" result="s"><feFuncA type="linear" slope="0.25"/></feComponentTransfer><feMerge><feMergeNode in="s"/><feMergeNode in="SourceGraphic"/></feMerge></filter><filter id="redglow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="9" result="b"/><feComponentTransfer in="b" result="s"><feFuncA type="linear" slope="0.7"/></feComponentTransfer><feMerge><feMergeNode in="s"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><rect width="512" height="512" rx="112" fill="url(#plate)"/><rect width="512" height="512" rx="112" fill="url(#grid)"/><rect x="2" y="2" width="508" height="508" rx="110" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2"/><g transform="translate(256 256) scale(0.92) translate(-256 -256)"><g transform="translate(-14 10)"><path filter="url(#glow)" fill="none" stroke="url(#chrome)" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"
@@ -66,9 +138,22 @@ const SIM = /*SIM_DATA*/null;
           d="M456.2 85.3 L479.1 147.8 L408.9 132.2 Z"/><circle cx="96" cy="404" r="15" fill="#16181d" stroke="#8b9099" stroke-width="8"/></g></g></svg>
   <h1>RW Sim Replay</h1>
   <span class="sub" id="title"></span>
+  <span class="live" id="liveBadge" hidden></span>
 </header>
 <main id="app">
-  <section class="field-wrap"><canvas id="field" aria-label="Field replay"></canvas></section>
+  <section class="field-wrap">
+    <div id="view3d" hidden>
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="Camera">
+          <button data-cam="overview">Overview</button><button data-cam="top">Top</button><button data-cam="follow">Follow robot</button>
+        </div>
+        <label><input type="checkbox" id="paths3d" checked>Paths</label>
+        <span class="hint">Drag to orbit, right-drag to pan, scroll to zoom</span>
+      </div>
+      <div class="stage" id="stage"><div class="tip" id="tip" hidden></div><div class="tip" id="status3d" hidden style="left:10px;bottom:10px"></div></div>
+    </div>
+    <canvas id="field" aria-label="Field replay"></canvas>
+  </section>
   <aside>
     <div class="card">
       <div class="controls">
@@ -81,6 +166,33 @@ const SIM = /*SIM_DATA*/null;
       </div>
       <input type="range" id="time" min="0" max="0" value="0" aria-label="Time">
     </div>
+    <details class="card" id="tuneCard" open hidden>
+      <summary><h2>Tune</h2><span class="sum" id="tuneSum"></span></summary>
+      <div class="form">
+        <label for="tAuton">Auton</label><select id="tAuton"></select>
+        <label for="tStart">Start x,y,h</label><input type="text" id="tStart" spellcheck="false" autocomplete="off">
+        <label for="tTime">Time limit (s)</label><input type="number" id="tTime" min="1" step="1">
+        <label for="tSeed">Seed</label><input type="number" id="tSeed" min="0" step="1">
+      </div>
+      <div class="controls" style="margin-top:8px">
+        <label><input type="checkbox" id="tIdeal">Ideal robot</label>
+        <label><input type="checkbox" id="tWalls">Empty field</label>
+      </div>
+      <div class="controls" style="margin-top:10px">
+        <button id="tRun" class="primary">Run</button>
+        <label><input type="checkbox" id="tWatch">Rerun when code changes</label>
+      </div>
+      <div style="margin-top:8px"><span class="state" id="tState"></span> <span id="tMessage"></span></div>
+      <div class="note" id="tChanged" hidden></div>
+      <div class="err" id="tError"></div>
+      <details id="logBox"><summary>Log</summary><pre class="log" id="tLog"></pre></details>
+    </details>
+    <details class="card" id="settingsCard" hidden>
+      <summary><h2>Robot settings</h2><span class="sum" id="settingsSum"></span></summary>
+      <div class="note" style="margin-bottom:6px">robot-body.txt. Edit values, then apply; changed rows are highlighted.</div>
+      <div class="settings" id="settings"></div>
+      <div class="applybar controls"><button id="sApply" class="primary" disabled>Apply and rerun</button><button id="sUndo" disabled>Undo changes</button><span class="err" id="sError"></span></div>
+    </details>
     <div class="card">
       <h2>Result</h2>
       <div class="grid" id="result"></div>
@@ -93,10 +205,30 @@ const SIM = /*SIM_DATA*/null;
         <span>Right</span><div class="bar"><i id="rbar"></i></div><span id="rv"></span>
       </div>
     </div>
+    <details class="card" id="pointCard" open>
+      <summary><h2>Field point</h2></summary>
+      <div class="note" id="pointHint">Click the field (3D view or top view) to measure a point. Shift-click a second point.</div>
+      <div class="grid" id="pointInfo"></div>
+      <div class="snips"><span class="k">Copy</span><div class="snipcol" id="snips"></div></div>
+      <div class="controls" style="margin-top:8px"><button id="pointClear" hidden>Clear points</button></div>
+    </details>
+    <details class="card" id="eventsCard" open hidden>
+      <summary><h2>Events</h2></summary>
+      <ol class="events" id="events"></ol>
+    </details>
+    <details class="card" id="minimapCard" open hidden>
+      <summary><h2>Top view</h2></summary>
+    </details>
+    <details class="card" id="mechCard" open>
+      <summary><h2>Lift and arm (side view, front to the right)</h2></summary>
+      <canvas id="mech" width="260" height="150" aria-label="Lift and arm side view" style="width:100%;max-width:260px"></canvas>
+      <div class="grid" id="mechNow"></div>
+    </details>
     <div class="card legend">
       <span><i class="swatch" style="border-color:var(--true)"></i>Where the robot really went</span>
       <span><i class="swatch" style="border-color:var(--belief);border-top-style:dashed"></i>Where RW thought it was</span>
       <span id="mclLegend"><i class="swatch" style="border-color:var(--mcl);border-top-style:dotted"></i>MCL estimate</span>
+      <label id="ghostLegend" hidden><input type="checkbox" id="ghostOn" checked><i class="swatch" style="border-color:var(--ghost)"></i><span id="ghostLabel">Previous run</span><span class="note" id="ghostNote"></span></label>
     </div>
   </aside>
 </main>
@@ -107,8 +239,16 @@ const SIM = /*SIM_DATA*/null;
     app.innerHTML = '<div class="empty">This is the replay template. Run <code>sh sim/run-sim.sh "Auton Name"</code> to make a replay.</div>';
     return;
   }
-  const S = SIM.samples;  // [t, true x, y, heading, belief x, y, heading, moving, mcl, mcl x, y, left V, right V]
-  const half = SIM.half, size = SIM.size;
+  // What the previous page kept across a live reload (startLive below): playback, camera, cards, points, unsent edits
+  let keep = null;
+  try { keep = JSON.parse(sessionStorage.getItem('rwsim-keep')); sessionStorage.removeItem('rwsim-keep'); } catch (e) { keep = null; }
+  // [t, true x, y, heading, belief x, y, heading, moving, mcl, mcl x, y, left V, right V, lift, arm, touching wall]
+  const S = SIM.samples;
+  const endT = S[S.length - 1][0];
+  const half = SIM.half;
+  const width = SIM.width || SIM.size, length = SIM.length || SIM.size;
+  const hasMech = S.some(s => s[13] >= 0 || s[14] >= 0);
+  document.getElementById('mechCard').style.display = hasMech ? '' : 'none';
   const hasMcl = S.some(s => s[8]);
   document.getElementById('title').textContent = SIM.name + (SIM.realistic ? '' : ' (ideal robot)');
   document.getElementById('mclLegend').style.display = hasMcl ? '' : 'none';
@@ -119,6 +259,17 @@ const SIM = /*SIM_DATA*/null;
   const slider = document.getElementById('time');
   slider.max = S.length - 1;
   let index = 0, playing = false, last = 0, simTime = 0;
+  let points = [];    // measured points in the code's field frame: [[x, y]] or [[x, y], [x, y]] (click / shift-click)
+  let ghost = null;   // live mode: the previous run, { run, options, samples: [[t, x, y, heading], ...] }
+  const pathsBox = document.getElementById('paths3d'), ghostBox = document.getElementById('ghostOn');
+  if (keep) {
+    if (keep.t > 0 && keep.t <= endT) simTime = keep.t;
+    pathsBox.checked = keep.paths !== false;
+    ghostBox.checked = keep.ghost !== false;
+    points = keep.points || [];
+    for (const id in keep.open || {}) { const d = document.getElementById(id); if (d) d.open = keep.open[id]; }
+  }
+  setIndexByTime(simTime);
 
   // Field-centered inches to canvas pixels (+y is up on screen)
   let scale = 1, pad = 6;
@@ -172,15 +323,15 @@ const SIM = /*SIM_DATA*/null;
     }
   }
 
-  function path(fromIndex, toIndex, xi, yi, color, dash, width, alpha, onlyIf) {
+  function path(rows, fromIndex, toIndex, xi, yi, color, dash, width, alpha, onlyIf) {
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash); ctx.lineJoin = 'round';
     ctx.beginPath();
     let started = false;
     for (let i = fromIndex; i <= toIndex; i++) {
-      if (onlyIf !== undefined && !S[i][onlyIf]) { started = false; continue; }
-      const [x, y] = px(S[i][xi], S[i][yi]);
+      if (onlyIf !== undefined && !rows[i][onlyIf]) { started = false; continue; }
+      const [x, y] = px(rows[i][xi], rows[i][yi]);
       if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
     }
     ctx.stroke();
@@ -189,42 +340,129 @@ const SIM = /*SIM_DATA*/null;
 
   function robotShape(x, y, headingDeg, stroke, fill, dash) {
     const [cx, cy] = px(x, y);
-    const h = headingDeg * Math.PI / 180, r = size / 2 * scale;
+    const h = headingDeg * Math.PI / 180, rw = width / 2 * scale, rl = length / 2 * scale;
     ctx.save();
     ctx.translate(cx, cy); ctx.rotate(h);
     ctx.setLineDash(dash);
     ctx.lineWidth = 2; ctx.strokeStyle = stroke;
-    if (fill) { ctx.fillStyle = fill; ctx.fillRect(-r, -r, 2 * r, 2 * r); }
-    ctx.strokeRect(-r, -r, 2 * r, 2 * r);
+    if (fill) { ctx.fillStyle = fill; ctx.fillRect(-rw, -rl, 2 * rw, 2 * rl); }
+    ctx.strokeRect(-rw, -rl, 2 * rw, 2 * rl);
     ctx.setLineDash([]);
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -r * 1.25); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -rl * 1.25); ctx.stroke();
     ctx.restore();
   }
 
+  // Measured points: a ring on each, a dotted line from the robot to the first, a dashed line between the two
+  function drawPoints(s) {
+    if (!points.length) return;
+    const color = css('--point');
+    const segment = (a, b, dash, w, alpha) => {
+      ctx.save();
+      ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = w; ctx.setLineDash(dash);
+      ctx.beginPath(); ctx.moveTo(...px(a[0], a[1])); ctx.lineTo(...px(b[0], b[1])); ctx.stroke();
+      ctx.restore();
+    };
+    segment([s[1], s[2]], points[0], [2, 4], 1.5, 0.75);
+    if (points[1]) segment(points[0], points[1], [6, 4], 2, 1);
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = 2;
+    ctx.font = '600 11px system-ui, sans-serif';
+    points.forEach((p, k) => {
+      const [x, y] = px(p[0], p[1]);
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fill();
+      if (points.length > 1) ctx.fillText(String(k + 1), x + 7, y - 6);
+    });
+    ctx.restore();
+  }
+
+  // Side view: the chassis, the lift carriage at its height, and the arm at its angle
+  const mechCanvas = document.getElementById('mech');
+  const mctx = mechCanvas.getContext('2d');
+  function drawMech(s) {
+    const W = mechCanvas.width, H = mechCanvas.height, k = 6, floor = H - 12, cx = W / 2;
+    mctx.clearRect(0, 0, W, H);
+    mctx.strokeStyle = css('--muted'); mctx.lineWidth = 1;
+    mctx.beginPath(); mctx.moveTo(0, floor); mctx.lineTo(W, floor); mctx.stroke();
+    mctx.fillStyle = css('--robot'); mctx.strokeStyle = css('--true'); mctx.lineWidth = 2;
+    mctx.fillRect(cx - length / 2 * k, floor - 3 * k, length * k, 3 * k);
+    mctx.strokeRect(cx - length / 2 * k, floor - 3 * k, length * k, 3 * k);
+    const towerTop = 8, towerBottom = floor - 3 * k;
+    mctx.beginPath(); mctx.moveTo(cx, towerBottom); mctx.lineTo(cx, towerTop); mctx.stroke();
+    const liftFrac = s[13] >= 0 && SIM.liftTop > 0 ? Math.min(s[13] / SIM.liftTop, 1) : 0;
+    const py = towerBottom - 10 - liftFrac * (towerBottom - 10 - towerTop - 10);
+    mctx.fillStyle = css('--true'); mctx.fillRect(cx - 8, py - 4, 16, 8);
+    if (s[14] >= 0) {
+      const a = (s[14] - SIM.armLevel) * Math.PI / 180, L = 7 * k;
+      const ex = cx + L * Math.cos(a), ey = py - L * Math.sin(a);
+      mctx.strokeStyle = css('--belief'); mctx.lineWidth = 4;
+      mctx.beginPath(); mctx.moveTo(cx, py); mctx.lineTo(ex, ey); mctx.stroke();
+      mctx.fillStyle = css('--belief'); mctx.beginPath(); mctx.arc(ex, ey, 5, 0, Math.PI * 2); mctx.fill();
+    }
+    document.getElementById('mechNow').innerHTML =
+      (s[13] >= 0 ? `<span class="k">Lift</span><span>${fmt(s[13], 0)}° of motor above the bottom${SIM.liftTop > 0 ? ' (' + fmt(liftFrac * 100, 0) + '% of travel)' : ''}</span>` : '') +
+      (s[14] >= 0 ? `<span class="k">Arm</span><span>${fmt(s[14], 1)}° from the front stop</span>` : '');
+  }
+
   function fmt(v, d = 1) { return (Math.round(v * 10 ** d) / 10 ** d).toFixed(d); }
+  const p2 = v => fmt(v, 2);
+  const signed = v => (v >= 0 ? '+' : '') + fmt(v, 2);
+  const angleDiff = (a, b) => ((a - b) % 360 + 540) % 360 - 180;   // a - b, wrapped to [-180, 180)
+  // Compass bearing from (x0, y0) to (x1, y1): 0 = +y, clockwise, in [0, 360) after rounding to 2 decimals
+  function bearing(x0, y0, x1, y1) {
+    const b = (Math.atan2(x1 - x0, y1 - y0) * 180 / Math.PI + 360) % 360;
+    return Math.round(b * 100) / 100 % 360;
+  }
 
-  function draw() {
-    drawField();
-    const s = S[index];
-    path(0, S.length - 1, 1, 2, css('--true'), [], 2, 0.18);
-    path(0, index, 1, 2, css('--true'), [], 2.5, 1);
-    path(0, index, 4, 5, css('--belief'), [7, 5], 2, 1);
-    if (hasMcl) path(0, index, 9, 10, css('--mcl'), [2, 4], 2, 1, 8);
-    const [sx, sy] = px(SIM.start[0], SIM.start[1]);
-    ctx.fillStyle = css('--muted'); ctx.beginPath(); ctx.arc(sx, sy, 3, 0, Math.PI * 2); ctx.fill();
-    robotShape(s[4], s[5], s[6], css('--belief'), null, [5, 4]);
-    robotShape(s[1], s[2], s[3], css('--true'), css('--robot'), []);
+  // Readout grids built once and updated in place, so click-to-copy works during playback
+  function rows(id, spec) {
+    const box = document.getElementById(id), out = {};
+    for (const [key, label, copy] of spec) {
+      const k = document.createElement('span'), v = document.createElement('span');
+      k.className = 'k';
+      k.textContent = label;
+      if (copy) { v.className = 'copy'; v.title = 'Click to copy'; }
+      box.append(k, v);
+      out[key] = { k, v, show(on) { k.hidden = v.hidden = !on; } };
+    }
+    return out;
+  }
+  const now = rows('now', [['true', 'Robot', true], ['belief', 'RW thinks', true], ['mcl', 'MCL'], ['off', 'Off by'],
+    ['cmp', 'Compare'], ['motion', 'Motion'], ['wall', 'Wall']]);
+  now.mcl.show(hasMcl);
+  now.cmp.show(false);
+  now.true.v.title = now.belief.v.title = 'Click to copy as x, y, heading (the Start pose format)';
+  const pointRows = rows('pointInfo', [['a', 'Point', true], ['ar', 'From robot'], ['b', 'Point 2', true], ['ab', '1 to 2']]);
+  const snips = {};
+  for (const [key, title] of [['move', 'Drive to the point'], ['turn', 'Turn to face the point'],
+    ['boom', 'Boomerang to the point, ending at the bearing from the robot now'], ['pose', "The robot's true pose now"]]) {
+    const b = document.createElement('button');
+    b.title = title + ' (click to copy)';
+    document.getElementById('snips').append(b);
+    snips[key] = b;
+  }
+  function setPose(row, x, y, h) {
+    row.v.textContent = `x ${p2(x)}  y ${p2(y)}  h ${p2(h)}°`;
+    row.v.dataset.copy = `${p2(x)}, ${p2(y)}, ${p2(h)}`;
+  }
+  function setSnip(el, code) { el.textContent = code; el.dataset.copy = code; }
 
-    document.getElementById('clock').textContent = fmt(s[0], 2) + ' / ' + fmt(S[S.length - 1][0], 2) + ' s';
-    slider.value = index;
+  function showNow(s, g) {
+    setPose(now.true, s[1], s[2], s[3]);
+    setPose(now.belief, s[4], s[5], s[6]);
+    if (hasMcl) now.mcl.v.textContent = s[8] ? 'x ' + p2(s[9]) + '  y ' + p2(s[10]) : 'off';
     const err = Math.hypot(s[4] - s[1], s[5] - s[2]);
-    const herr = ((s[6] - s[3]) % 360 + 540) % 360 - 180;
-    document.getElementById('now').innerHTML =
-      `<span class="k">Robot</span><span>x ${fmt(s[1])}  y ${fmt(s[2])}  h ${fmt(s[3])}°</span>` +
-      `<span class="k">RW thinks</span><span>x ${fmt(s[4])}  y ${fmt(s[5])}  h ${fmt(s[6])}°</span>` +
-      (hasMcl ? `<span class="k">MCL</span><span>${s[8] ? 'x ' + fmt(s[9]) + '  y ' + fmt(s[10]) : 'off'}</span>` : '') +
-      `<span class="k">Off by</span><span class="${err > 2 ? 'warn' : ''}">${fmt(err, 2)} in, ${fmt(herr)}°</span>` +
-      `<span class="k">Motion</span><span>${s[7] ? 'running' : 'idle'}</span>`;
+    now.off.v.textContent = `${fmt(err, 2)} in, ${fmt(angleDiff(s[6], s[3]))}°`;
+    now.off.v.classList.toggle('warn', err > 2);
+    now.cmp.show(!!g);
+    if (g) {
+      const dx = s[1] - g.x, dy = s[2] - g.y;
+      now.cmp.v.textContent = `${p2(Math.hypot(dx, dy))} in from #${ghost.run} (x ${signed(dx)}, y ${signed(dy)}, h ${signed(angleDiff(s[3], g.h))}°)` +
+        (g.ended ? `; #${ghost.run} ended at ${p2(g.end)} s` : '');
+    }
+    now.motion.v.textContent = s[7] ? 'running' : 'idle';
+    now.wall.v.textContent = s[15] ? 'touching' : 'clear';
+    now.wall.v.classList.toggle('warn', !!s[15]);
     const bar = (id, v) => {
       const el = document.getElementById(id);
       const w = Math.min(Math.abs(v) / 12, 1) * 50;
@@ -236,9 +474,116 @@ const SIM = /*SIM_DATA*/null;
     document.getElementById('rv').textContent = fmt(s[12]) + ' V';
   }
 
+  // Distance and bearing to the measured points, and RW-Template calls for them, from the robot's true pose now
+  function showPoints(s) {
+    const [a, b] = points;
+    document.getElementById('pointHint').hidden = !!a;
+    document.getElementById('pointClear').hidden = !a;
+    pointRows.a.show(!!a); pointRows.ar.show(!!a); pointRows.b.show(!!b); pointRows.ab.show(!!b);
+    snips.move.hidden = snips.turn.hidden = snips.boom.hidden = !a;
+    if (a) {
+      const X = p2(a[0]), Y = p2(a[1]), br = bearing(s[1], s[2], a[0], a[1]);
+      pointRows.a.v.textContent = `x ${X}  y ${Y}`;
+      pointRows.a.v.dataset.copy = `${X}, ${Y}`;
+      pointRows.ar.v.textContent = `${p2(Math.hypot(a[0] - s[1], a[1] - s[2]))} in, bearing ${p2(br)}° (turn ${signed(angleDiff(br, s[3]))}°)`;
+      setSnip(snips.move, `moveToPoint(${X}, ${Y}, 1, 2000);`);
+      setSnip(snips.turn, `turnToPoint(${X}, ${Y}, 1, 1000);`);
+      setSnip(snips.boom, `boomerang(${X}, ${Y}, 1, ${p2(br)}, 0.5, 2000);`);
+    }
+    if (b) {
+      pointRows.b.v.textContent = `x ${p2(b[0])}  y ${p2(b[1])}`;
+      pointRows.b.v.dataset.copy = `${p2(b[0])}, ${p2(b[1])}`;
+      pointRows.ab.v.textContent = `${p2(Math.hypot(b[0] - a[0], b[1] - a[1]))} in, bearing ${p2(bearing(a[0], a[1], b[0], b[1]))}°`;
+    }
+    setSnip(snips.pose, `setPose(${p2(s[1])}, ${p2(s[2])}, ${p2(s[3])});`);
+  }
+  function setPoint(x, y, second) {
+    points = second && points.length ? [points[0], [x, y]] : [[x, y]];
+    draw();
+  }
+  document.getElementById('pointClear').addEventListener('click', () => { points = []; draw(); });
+  canvas.addEventListener('mousedown', e => { if (e.shiftKey) e.preventDefault(); });   // no text selection on shift-click
+  canvas.addEventListener('click', e => {
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left - pad) / scale - half, y = half - (e.clientY - r.top - pad) / scale;
+    if (Math.abs(x) <= half && Math.abs(y) <= half) setPoint(x, y, e.shiftKey);
+  });
+
+  // Click anything with data-copy (poses, points, code snippets) to copy its text
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-copy]');
+    if (el) copyText(el.dataset.copy, el);
+  });
+  function copyText(text, el) {
+    const done = () => {
+      el.classList.add('copied');
+      clearTimeout(el.copiedTimer);
+      el.copiedTimer = setTimeout(() => el.classList.remove('copied'), 1000);
+    };
+    const fallback = () => {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.append(area);
+      area.select();
+      if (document.execCommand('copy')) done();
+      area.remove();
+    };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
+  }
+
+  // Ghost of the previous run (live mode)
+  function ghostShown() { return ghost !== null && ghostBox.checked; }
+  // The previous run's pose at time t: linear between its samples, its last pose after it ended
+  function ghostAt(t) {
+    const G = ghost.samples, n = G.length - 1;
+    if (t >= G[n][0]) return { x: G[n][1], y: G[n][2], h: G[n][3], ended: t > G[n][0], end: G[n][0] };
+    let lo = 0, hi = n;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (G[mid][0] <= t) lo = mid; else hi = mid; }
+    const a = G[lo], b = G[hi], k = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0] || 1)));
+    return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, h: a[3] + angleDiff(b[3], a[3]) * k, ended: false };
+  }
+  function setGhost(g) {
+    ghost = g;
+    const o = g.options || {}, legend = document.getElementById('ghostLegend');
+    document.getElementById('ghostLabel').textContent = `Previous run (#${g.run})`;
+    document.getElementById('ghostNote').textContent = o.auton && o.auton !== SIM.name ? o.auton : '';
+    legend.title = Object.entries(o).map(([k, v]) => k + ' ' + v).join(', ');
+    legend.hidden = false;
+    for (const fn of ghostListeners) fn(g);
+    draw();
+  }
+  ghostBox.addEventListener('change', () => draw());
+
+  function draw() {
+    drawField();
+    const s = S[index], g = ghostShown() ? ghostAt(simTime) : null;
+    if (g) path(ghost.samples, 0, ghost.samples.length - 1, 1, 2, css('--ghost'), [], 2, 0.85);
+    path(S, 0, S.length - 1, 1, 2, css('--true'), [], 2, 0.18);
+    path(S, 0, index, 1, 2, css('--true'), [], 2.5, 1);
+    path(S, 0, index, 4, 5, css('--belief'), [7, 5], 2, 1);
+    if (hasMcl) path(S, 0, index, 9, 10, css('--mcl'), [2, 4], 2, 1, 8);
+    const [sx, sy] = px(SIM.start[0], SIM.start[1]);
+    ctx.fillStyle = css('--muted'); ctx.beginPath(); ctx.arc(sx, sy, 3, 0, Math.PI * 2); ctx.fill();
+    if (g) robotShape(g.x, g.y, g.h, css('--ghost'), null, [3, 3]);
+    robotShape(s[4], s[5], s[6], css('--belief'), null, [5, 4]);
+    robotShape(s[1], s[2], s[3], s[15] ? css('--warn') : css('--true'), css('--robot'), []);
+    drawPoints(s);
+    if (hasMech) drawMech(s);
+    drawEvents(simTime);
+    for (const fn of drawListeners) fn(simTime, index);
+
+    document.getElementById('clock').textContent = fmt(s[0], 2) + ' / ' + fmt(endT, 2) + ' s';
+    slider.value = index;
+    showNow(s, g);
+    showPoints(s);
+  }
+
   const finished = SIM.reason !== 'time limit';
   document.getElementById('result').innerHTML =
-    `<span class="k">Ended</span><span class="${finished ? 'good' : 'warn'}">${finished ? 'Auton finished' : 'Hit the ' + fmt(SIM.limit, 0) + ' s limit'} at ${fmt(S[S.length - 1][0], 2)} s</span>` +
+    `<span class="k">Ended</span><span class="${finished ? 'good' : 'warn'}">${finished ? 'Auton finished' : 'Hit the ' + fmt(SIM.limit, 0) + ' s limit'} at ${fmt(endT, 2)} s</span>` +
     `<span class="k">Final error</span><span class="big ${SIM.endError > 2 ? 'warn' : ''}">${fmt(SIM.endError, 2)} in</span>` +
     `<span class="k">Heading error</span><span>${fmt(SIM.endHeadingError, 1)}°</span>` +
     `<span class="k">Worst error</span><span>${fmt(SIM.maxError, 2)} in at ${fmt(SIM.maxErrorT, 2)} s</span>` +
@@ -249,12 +594,57 @@ const SIM = /*SIM_DATA*/null;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (S[mid][0] <= t) lo = mid; else hi = mid - 1; }
     index = lo;
   }
+  function seek(t) {
+    simTime = Math.max(0, Math.min(endT, t));
+    setIndexByTime(simTime);
+    draw();
+  }
+
+  // Events from the 3D world (grips, releases, scores): the latest one at or before the current time is highlighted
+  const events = ((SIM.world3d && SIM.world3d.events) || []).slice().sort((a, b) => a[0] - b[0]);
+  const eventList = document.getElementById('events');
+  const eventRows = events.map(e => {
+    const li = document.createElement('li');
+    const t = document.createElement('span'), text = document.createElement('span');
+    t.className = 't'; t.textContent = fmt(e[0], 2) + ' s';
+    text.textContent = e[1];
+    li.append(t, text);
+    li.addEventListener('click', () => seek(e[0]));
+    eventList.append(li);
+    return li;
+  });
+  document.getElementById('eventsCard').hidden = !events.length;
+  let eventNow = -2;
+  function drawEvents(t) {
+    let i = -1;
+    while (i + 1 < events.length && events[i + 1][0] <= t + 1e-9) i++;
+    if (i === eventNow) return;
+    eventNow = i;
+    eventRows.forEach((li, j) => { li.classList.toggle('now', j === i); li.classList.toggle('future', j > i); });
+    const li = eventRows[Math.max(i, 0)];
+    if (li) eventList.scrollTop = li.offsetTop - (eventList.clientHeight - li.offsetHeight) / 2;
+  }
+
+  // Used by the 3D view (module script below)
+  const drawListeners = [], themeListeners = [], ghostListeners = [];
+  window.replay = {
+    S, css, seek, resize, keep, setPoint, ghostAt,
+    get time() { return simTime; },
+    get index() { return index; },
+    get points() { return points; },
+    get ghost() { return ghostShown() ? ghost : null; },
+    onDraw: fn => drawListeners.push(fn),
+    onTheme: fn => themeListeners.push(fn),
+    onGhost: fn => { ghostListeners.push(fn); if (ghost) fn(ghost); },
+    camera: null,   // set by the 3D view: { get() } returns what a live reload restores
+  };
+  function themeChanged() { for (const fn of themeListeners) fn(); draw(); }
   function tick(ts) {
     if (!playing) return;
     const dt = last ? (ts - last) / 1000 : 0;
     last = ts;
     simTime += dt * parseFloat(document.getElementById('speed').value);
-    if (simTime >= S[S.length - 1][0]) { simTime = S[S.length - 1][0]; playing = false; playButton.textContent = 'Replay'; }
+    if (simTime >= endT) { simTime = endT; playing = false; playButton.textContent = 'Replay'; }
     setIndexByTime(simTime);
     draw();
     if (playing) requestAnimationFrame(tick);
@@ -270,17 +660,1079 @@ const SIM = /*SIM_DATA*/null;
   playButton.addEventListener('click', toggle);
   slider.addEventListener('input', () => { index = +slider.value; simTime = S[index][0]; draw(); });
   document.addEventListener('keydown', e => {
-    if (e.target.tagName === 'SELECT') return;
+    if (e.target.matches('select, textarea, input:not([type=checkbox]):not([type=range])')) return;
     if (e.code === 'Space') { e.preventDefault(); toggle(); }
+    if (e.code === 'Escape' && points.length) { points = []; draw(); }
     if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
       index = Math.max(0, Math.min(S.length - 1, index + (e.code === 'ArrowRight' ? 10 : -10)));
       simTime = S[index][0]; draw();
     }
   });
   window.addEventListener('resize', resize);
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+  document.getElementById('minimapCard').addEventListener('toggle', e => { if (e.target.open) resize(); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', themeChanged);
+  new MutationObserver(themeChanged).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   resize();
+  if (keep && keep.playing && index < S.length - 1) toggle();
+  if (location.protocol === 'http:' || location.protocol === 'https:') startLive();
+
+  // Live tuning: when sim/serve.py serves this page, GET /api/status answers; the Tune and Robot settings cards
+  // appear and each finished run reloads the page, keeping the view (sessionStorage 'rwsim-keep').
+  function startLive() {
+    const $ = id => document.getElementById(id);
+    const form = { auton: $('tAuton'), start: $('tStart'), time: $('tTime'), seed: $('tSeed'), ideal: $('tIdeal'), walls: $('tWalls') };
+    const touched = new Set();                          // form fields edited since the last Run (not overwritten by status)
+    const pending = new Map((keep && keep.pending) || []);   // setting key -> edited value not applied yet
+    const originals = new Map();                        // setting key -> value in robot-body.txt
+    let run = null, failures = 0, timer = 0, stopped = false, watchBusy = false;
+    let lastState = '', lastLog = null, settingsJson = '', autonsJson = '';
+
+    for (const [name, el] of Object.entries(form)) {
+      el.addEventListener(el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input', () => touched.add(name));
+    }
+    const fieldValue = name => form[name].type === 'checkbox' ? form[name].checked : form[name].value;
+    function setField(name, v) {
+      if (form[name].type === 'checkbox') form[name].checked = !!v;
+      else form[name].value = v ?? '';
+    }
+
+    async function poll() {
+      timer = 0;
+      let st;
+      try {
+        const r = await fetch('/api/status', { cache: 'no-store' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        st = await r.json();
+      } catch (e) {
+        if (run === null) return;   // no tuning server: a plain replay
+        if (++failures >= 3) return notLive();
+        return schedule(1000);
+      }
+      if (stopped) return;
+      failures = 0;
+      if (run === null) {
+        // The server writes the page's own run number in; a run that finished since this page loaded reloads it
+        if (typeof window.SIM_RUN === 'number' && st.run > window.SIM_RUN) return reload(st.run);
+        begin(st);
+      } else if (st.run > run) return reload(st.run);
+      else update(st);
+      schedule(1000);
+    }
+    function schedule(ms) {
+      clearTimeout(timer);
+      if (!stopped) timer = setTimeout(poll, ms);
+    }
+
+    function begin(st) {
+      run = st.run;
+      $('tuneCard').hidden = $('settingsCard').hidden = false;
+      $('liveBadge').hidden = false;
+      $('liveBadge').className = 'live on';
+      update(st);
+      for (const name in (keep && keep.form) || {}) {
+        if (!form[name]) continue;
+        setField(name, keep.form[name]);
+        touched.add(name);
+      }
+      if (keep && keep.scroll) requestAnimationFrame(() => window.scrollTo(0, keep.scroll));
+      loadGhost();
+    }
+
+    function update(st) {
+      const o = st.options || {}, state = st.state || 'idle';
+      const autons = JSON.stringify(st.autons || []);
+      if (autons !== autonsJson) {
+        autonsJson = autons;
+        const list = (st.autons || []).slice();
+        if (o.auton && !list.includes(o.auton)) list.unshift(o.auton);
+        const current = form.auton.value;
+        form.auton.replaceChildren(...list.map(a => new Option(a, a)));
+        if (list.includes(current)) form.auton.value = current;
+      }
+      for (const name in form) if (!touched.has(name) && o[name] !== undefined) setField(name, o[name]);
+
+      const busy = state === 'building' || state === 'running';
+      $('tState').textContent = state;
+      $('tState').className = 'state ' + state;
+      $('tMessage').textContent = st.message || '';
+      const changed = st.changed && st.changed.length ? 'Triggered by ' + st.changed.join(', ') : '';
+      $('tChanged').textContent = changed;
+      $('tChanged').hidden = !changed;
+      if (!watchBusy) $('tWatch').checked = !!st.watch;
+      $('tuneSum').textContent = `run #${run} · ${state}`;
+      $('liveBadge').textContent = `Live · run #${run}` + (busy ? ` · ${state}…` : '');
+
+      const log = (st.log || []).join('\n'), pre = $('tLog');
+      if (log !== lastLog) {
+        const atEnd = lastLog === null || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+        pre.textContent = log || '(no output yet)';
+        lastLog = log;
+        if (atEnd) pre.scrollTop = pre.scrollHeight;
+      }
+      if (state === 'failed' && lastState !== 'failed') {
+        $('logBox').open = true;
+        pre.scrollTop = pre.scrollHeight;
+      }
+      lastState = state;
+
+      const settings = JSON.stringify(st.settings || []);
+      if (settings !== settingsJson) {
+        settingsJson = settings;
+        renderSettings(st.settings || []);
+      }
+    }
+    $('logBox').addEventListener('toggle', () => { if ($('logBox').open) $('tLog').scrollTop = $('tLog').scrollHeight; });
+
+    // A finished run: reload to show it, keeping what the user was looking at
+    function reload(newRun) {
+      stopped = true;
+      const open = {}, draft = {};
+      document.querySelectorAll('details[id]').forEach(d => { open[d.id] = d.open; });
+      for (const name of touched) draft[name] = fieldValue(name);
+      try {
+        sessionStorage.setItem('rwsim-keep', JSON.stringify({
+          run: newRun, t: simTime, playing, paths: pathsBox.checked, ghost: ghostBox.checked, open, points,
+          cam: window.replay.camera ? window.replay.camera.get() : null,
+          pending: [...pending], form: draft, scroll: window.scrollY,
+        }));
+      } catch (e) { /* storage unavailable: reload without keeping the view */ }
+      history.scrollRestoration = 'manual';
+      location.reload();
+    }
+
+    function notLive() {
+      stopped = true;
+      $('liveBadge').textContent = 'Not live';
+      $('liveBadge').className = 'live';
+      $('tState').textContent = 'not live';
+      $('tState').className = 'state off';
+      $('tMessage').textContent = 'The tuning server stopped answering. The replay still works; reload after restarting the server.';
+      $('tuneSum').textContent = 'not live';
+      document.querySelectorAll('#tuneCard input, #tuneCard select, #tuneCard button, #settingsCard input, #settingsCard button')
+        .forEach(el => { el.disabled = true; });
+    }
+
+    async function post(url, body) {
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        let data = null;
+        try { data = await r.json(); } catch (e) { data = null; }
+        return { ok: r.ok, error: r.ok ? '' : (data && data.error) || `HTTP ${r.status}` };
+      } catch (e) {
+        return { ok: false, error: 'The tuning server did not answer' };
+      }
+    }
+
+    $('tRun').addEventListener('click', async () => {
+      const error = $('tError'), parts = form.start.value.split(',').map(v => v.trim());
+      const time = Number(form.time.value), seed = Number(form.seed.value);
+      error.textContent = parts.length !== 3 || parts.some(v => v === '' || !Number.isFinite(Number(v))) ? 'Start pose must be x,y,heading (three numbers)'
+        : !(time > 0) ? 'Time limit must be more than 0 s'
+        : form.seed.value === '' || !Number.isInteger(seed) || seed < 0 ? 'Seed must be a whole number, 0 or more' : '';
+      if (error.textContent) return;
+      $('tRun').disabled = true;
+      const r = await post('/api/run', { auton: form.auton.value, start: parts.join(','), time, seed, ideal: form.ideal.checked, walls: form.walls.checked });
+      $('tRun').disabled = stopped;
+      if (!r.ok) { error.textContent = r.error; return; }
+      touched.clear();
+      schedule(150);
+    });
+
+    $('tWatch').addEventListener('change', async e => {
+      const on = e.target.checked;
+      watchBusy = true;
+      const r = await post('/api/watch', { on });
+      watchBusy = false;
+      $('tError').textContent = r.ok ? '' : r.error;
+      if (!r.ok) e.target.checked = !on;
+      schedule(150);
+    });
+
+    // robot-body.txt as editable rows under their section comments; edits stay pending until applied
+    function renderSettings(list) {
+      originals.clear();
+      for (const item of list) if (item.key !== undefined) originals.set(item.key, String(item.value));
+      for (const [k, v] of [...pending]) if (!originals.has(k) || originals.get(k) === v) pending.delete(k);
+      const box = $('settings');
+      box.replaceChildren();
+      let count = 0, guesses = 0;
+      for (const item of list) {
+        if (item.key === undefined) {
+          if (item.section) {
+            const d = document.createElement('div');
+            d.className = 'sec';
+            d.textContent = item.section;
+            box.append(d);
+          }
+          continue;
+        }
+        count++;
+        if (item.guess) guesses++;
+        const key = item.key, row = document.createElement('div'), label = document.createElement('label'), input = document.createElement('input');
+        row.className = 'row';
+        label.className = 'key';
+        label.textContent = key;
+        if (item.guess) {
+          const badge = document.createElement('span');
+          badge.className = 'badge';
+          badge.textContent = 'GUESS';
+          badge.title = 'Not measured on the robot yet';
+          label.append(badge);
+        }
+        input.type = 'text';
+        input.spellcheck = false;
+        input.autocomplete = 'off';
+        input.id = 'setting:' + key;
+        input.dataset.key = key;
+        label.htmlFor = input.id;
+        input.value = pending.has(key) ? pending.get(key) : originals.get(key);
+        input.disabled = stopped;
+        input.addEventListener('input', () => {
+          if (input.value === originals.get(key)) pending.delete(key); else pending.set(key, input.value);
+          row.classList.toggle('changed', pending.has(key));
+          refreshApply();
+        });
+        input.addEventListener('keydown', e => { if (e.key === 'Enter') applySettings(); });
+        row.classList.toggle('changed', pending.has(key));
+        row.append(label, input);
+        const comment = (item.comment || '').replace(item.guess ? /^GUESS\b[\s:;,.-]*/ : /^$/, '');
+        if (comment) {
+          const c = document.createElement('div');
+          c.className = 'cm';
+          c.textContent = comment;
+          row.append(c);
+        }
+        box.append(row);
+      }
+      $('settingsSum').textContent = `${count} values` + (guesses ? `, ${guesses} guesses` : '');
+      refreshApply();
+    }
+    function refreshApply() {
+      const n = pending.size;
+      $('sApply').disabled = $('sUndo').disabled = !n || stopped;
+      $('sApply').textContent = n ? `Apply ${n} change${n > 1 ? 's' : ''} and rerun` : 'Apply and rerun';
+    }
+    async function applySettings() {
+      if (!pending.size || stopped) return;
+      const body = Object.fromEntries(pending);
+      $('sApply').disabled = true;
+      $('sError').textContent = '';
+      const r = await post('/api/settings', body);
+      if (!r.ok) { $('sError').textContent = r.error; refreshApply(); return; }
+      for (const k in body) { originals.set(k, body[k]); pending.delete(k); }
+      document.querySelectorAll('#settings .row').forEach(row => row.classList.toggle('changed', pending.has(row.querySelector('input').dataset.key)));
+      refreshApply();
+      schedule(150);
+    }
+    $('sApply').addEventListener('click', applySettings);
+    $('sUndo').addEventListener('click', () => {
+      pending.clear();
+      $('sError').textContent = '';
+      renderSettings(JSON.parse(settingsJson));
+    });
+
+    async function loadGhost() {
+      try {
+        const r = await fetch('/api/samples?run=previous', { cache: 'no-store' });
+        if (!r.ok) return;   // 404: no earlier run
+        const g = await r.json();
+        if (g && Array.isArray(g.samples) && g.samples.length > 1) setGhost(g);
+      } catch (e) { /* no ghost */ }
+    }
+
+    poll();
+  }
 })();
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three-orbit';
+
+// 3D view of SIM.world3d (field frame: inches, x right, y away from the audience, z up).
+// The 2D page above keeps working on its own; this switches the layout only once the 3D view is ready.
+const R = window.replay, W = window.SIM && window.SIM.world3d;
+
+function start() {
+  const S = R.S, half = window.SIM.half || 70.2;
+  const stage = document.getElementById('stage'), tip = document.getElementById('tip');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.toneMapping = THREE.NeutralToneMapping;   // keeps the game's plastic colors close to their Pantone values
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;   // redrawn only when something moved (see loop), not when only the camera did
+  const scene = new THREE.Scene();
+  scene.environment = venueEnvironment(renderer);
+  scene.environmentIntensity = 0.65;
+  scene.fog = new THREE.Fog(0, 500, 1600);   // the venue floor fades into the backdrop (colors: applyTheme)
+  const camera = new THREE.PerspectiveCamera(40, 1, 1, 3000);
+  camera.up.set(0, 0, 1);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.15;
+  controls.zoomToCursor = true;   // Scroll zooms toward what's under the mouse
+  controls.minDistance = 6;
+  controls.maxDistance = 700;
+  controls.maxPolarAngle = 1.45;   // keep the camera above the walls
+
+  // Venue lighting: the environment (rows of ceiling lights) lights and reflects; one high key light casts soft shadows
+  const sun = new THREE.DirectionalLight(0xfff6ea, 3.6);
+  sun.position.set(-110, -50, 200);   // from the side, so shadows fall where the Overview and Follow cameras see them
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -half - 25, right: half + 25, top: half + 25, bottom: -half - 25, near: 50, far: 450 });
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.25;
+  sun.shadow.radius = 4;
+  scene.add(sun, sun.target);
+
+  // Meshes: built once and shared. Normals are smoothed only across edges sharper than 35 degrees,
+  // so cones and cylinders look round while boxes and octagons keep flat faces.
+  const geometries = {};
+  for (const id in W.meshes) geometries[id] = buildGeometry(W.meshes[id]);
+  // Field materials: molded plastic, glossier for game pieces; clear parts (cups, loaders) as glossy polycarbonate
+  const materials = new Map();
+  function material(color, opacity, kind) {
+    const key = color + '/' + opacity + '/' + kind;
+    if (!materials.has(key)) {
+      const clear = opacity < 1;
+      materials.set(key, new THREE.MeshStandardMaterial({
+        color: PANTONE[color] || color, metalness: 0, side: THREE.DoubleSide,
+        roughness: clear ? 0.08 : kind === 'pin' || kind === 'cup' ? 0.36 : 0.5,
+        transparent: clear, opacity: clear ? Math.min(opacity, 0.4) : 1, depthWrite: !clear,
+      }));
+    }
+    return materials.get(key);
+  }
+
+  const objects = new Map(), pickables = [], wallBodies = [];
+  const floorTop = 0;   // the field frame: z = 0 is the top of the tiles
+  for (const b of W.bodies) {
+    const group = new THREE.Group();
+    for (const p of b.parts) {
+      const geometry = geometries[p.mesh];
+      if (!geometry) continue;
+      const opacity = p.opacity ?? 1;
+      const mesh = new THREE.Mesh(geometry, material(p.color, opacity, b.kind));
+      if (p.pos) mesh.position.fromArray(p.pos);
+      if (p.quat) mesh.quaternion.fromArray(p.quat);
+      mesh.castShadow = b.kind !== 'floor' && opacity >= 0.5;
+      mesh.receiveShadow = true;
+      // The floor and walls are drawn as tiles and a perimeter below; their simple boxes stay for hovering
+      mesh.visible = b.kind !== 'floor' && b.kind !== 'wall';
+      mesh.userData.body = b;
+      mesh.userData.part = true;
+      group.add(mesh);
+      pickables.push(mesh);
+    }
+    setPose(group, b.pose);
+    if (b.static) {
+      group.updateMatrixWorld(true);
+      group.matrixAutoUpdate = false;
+    }
+    if (b.kind === 'wall' && b.parts.length) wallBodies.push({ group, geometry: geometries[b.parts[0].mesh] });
+    scene.add(group);
+    objects.set(b.id, group);
+  }
+
+  // Foam tiles (6 x 6, with the Override tape lines), the perimeter, and the venue floor around the field
+  const anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const tiles = new THREE.Mesh(new THREE.PlaneGeometry(2 * half, 2 * half), fieldFloorMaterial(half, window.SIM.override, anisotropy));
+  tiles.position.z = floorTop;
+  tiles.receiveShadow = true;
+  scene.add(tiles);
+  const venueFloor = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshStandardMaterial({ roughness: 0.95 }));
+  venueFloor.position.z = floorTop - TILE_THICKNESS;
+  venueFloor.receiveShadow = true;
+  scene.add(venueFloor);
+  for (const w of wallBodies) w.group.add(perimeterSide(w.geometry, w.group.position.z, half, floorTop));
+
+  // Paths on the floor from SIM.samples: true (solid) and believed (dashed), drawn up to the current sample
+  const pathGroup = new THREE.Group();
+  function pathLine(xi, yi, material, dashed) {
+    const a = new Float32Array(S.length * 3);
+    S.forEach((s, i) => { a[3 * i] = s[xi]; a[3 * i + 1] = s[yi]; a[3 * i + 2] = floorTop + 0.12; });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(a, 3));
+    const line = new THREE.Line(g, material);
+    if (dashed) line.computeLineDistances();
+    pathGroup.add(line);
+    return line;
+  }
+  const trueAll = pathLine(1, 2, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.25 }));
+  const trueNow = pathLine(1, 2, new THREE.LineBasicMaterial());
+  const beliefNow = pathLine(4, 5, new THREE.LineDashedMaterial({ dashSize: 2.2, gapSize: 1.6 }), true);
+  scene.add(pathGroup);
+  const pathsBox = document.getElementById('paths3d');
+  pathGroup.visible = pathsBox.checked;
+  pathsBox.addEventListener('change', () => { pathGroup.visible = pathsBox.checked; dirty = true; });
+
+  // Ghost of the previous run (live mode): its whole path, and its chassis outline (with a forward tick) now
+  const ghostMaterial = new THREE.LineBasicMaterial({ transparent: true, opacity: 0.9 });
+  const ghostGroup = new THREE.Group(), ghostRobot = (() => {
+    const w = (window.SIM.width || 14) / 2, l = (window.SIM.length || 14) / 2, z = floorTop + 0.15;
+    const c = [[-w, -l], [w, -l], [w, l], [-w, l]], a = [];
+    for (let k = 0; k < 4; k++) a.push(c[k][0], c[k][1], z, c[(k + 1) % 4][0], c[(k + 1) % 4][1], z);
+    a.push(0, 0, z, 0, l * 1.25, z);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3));
+    return new THREE.LineSegments(g, ghostMaterial);
+  })();
+  ghostGroup.add(ghostRobot);
+  ghostGroup.visible = false;
+  scene.add(ghostGroup);
+  R.onGhost(g => {
+    const a = new Float32Array(g.samples.length * 3);
+    g.samples.forEach((s, i) => { a[3 * i] = s[1]; a[3 * i + 1] = s[2]; a[3 * i + 2] = floorTop + 0.09; });
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(a, 3));
+    ghostGroup.add(new THREE.Line(geometry, ghostMaterial));
+    dirty = true;
+  });
+
+  // Measured points: a pin on each, a line from the robot to the first and from the first to the second
+  const pointMaterial = new THREE.MeshStandardMaterial({ roughness: 0.5 });
+  const pointFlat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const pointLineMaterial = new THREE.LineBasicMaterial({ transparent: true, opacity: 0.85 });
+  const pinGeometry = [new THREE.CylinderGeometry(0.22, 0.22, 7, 8).rotateX(Math.PI / 2).translate(0, 0, 3.5),
+    new THREE.SphereGeometry(1.1, 16, 12).translate(0, 0, 7.6), new THREE.RingGeometry(1.3, 1.9, 32).translate(0, 0, 0.1)];
+  const markers = [0, 1].map(() => {
+    const m = new THREE.Group();
+    m.add(new THREE.Mesh(pinGeometry[0], pointMaterial), new THREE.Mesh(pinGeometry[1], pointMaterial), new THREE.Mesh(pinGeometry[2], pointFlat));
+    m.visible = false;
+    scene.add(m);
+    return m;
+  });
+  const pointLinePositions = new THREE.BufferAttribute(new Float32Array(12), 3);
+  const pointLines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', pointLinePositions), pointLineMaterial);
+  pointLines.frustumCulled = false;
+  pointLines.visible = false;
+  scene.add(pointLines);
+  function updateOverlays(t, i) {
+    const pts = R.points, z = floorTop + 0.2;
+    markers.forEach((m, k) => { m.visible = !!pts[k]; if (pts[k]) m.position.set(pts[k][0], pts[k][1], floorTop); });
+    pointLines.visible = pts.length > 0;
+    if (pts.length) {
+      const a = pointLinePositions.array, p = pts[0], q = pts[1] || p;
+      a.set([S[i][1], S[i][2], z, p[0], p[1], z, p[0], p[1], z, q[0], q[1], z]);
+      pointLinePositions.needsUpdate = true;
+    }
+    const g = R.ghost;
+    ghostGroup.visible = !!g;
+    if (g) {
+      const p = R.ghostAt(t);
+      ghostRobot.position.set(p.x, p.y, 0);
+      ghostRobot.rotation.z = -p.h * Math.PI / 180;   // compass heading: clockwise from +y
+    }
+  }
+
+  function applyTheme() {
+    // A neutral venue around the field: lighter for the light page theme, darker for the dark one
+    const light = new THREE.Color(R.css('--panel')).getHSL({}).l > 0.5;
+    scene.background = new THREE.Color(light ? 0xd5d8dc : 0x1e2125);
+    scene.fog.color.copy(scene.background);
+    venueFloor.material.color.set(light ? 0x9b9ea3 : 0x34373c);
+    trueAll.material.color.set(R.css('--true'));
+    trueNow.material.color.set(R.css('--true'));
+    beliefNow.material.color.set(R.css('--belief'));
+    ghostMaterial.color.set(R.css('--ghost'));
+    for (const m of [pointMaterial, pointFlat, pointLineMaterial]) m.color.set(R.css('--point'));
+    dirty = true;
+  }
+
+  // Frames: per moving body, the frame numbers that list it and its pose there
+  const frames = W.frames || [];
+  const frameT = Float64Array.from(frames, f => f[0]);
+  const tracks = new Map();
+  frames.forEach((f, fi) => {
+    for (let j = 1; j < f.length; j++) {
+      const e = f[j];
+      let tr = tracks.get(e[0]);
+      if (!tr) tracks.set(e[0], tr = { f: [], p: [] });
+      tr.f.push(fi);
+      tr.p.push(e[1], e[2], e[3], e[4], e[5], e[6], e[7]);
+    }
+  });
+  for (const [id, tr] of tracks) {
+    const group = objects.get(id);
+    if (!group || group.matrixAutoUpdate === false) { tracks.delete(id); continue; }
+    tr.group = group;
+    tr.base = W.bodies.find(b => b.id === id).pose;
+    tr.f = Int32Array.from(tr.f);
+    tr.p = Float32Array.from(tr.p);
+  }
+  const qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
+  function lastAtOrBefore(arr, v) {   // index of the last element <= v, or -1
+    let lo = 0, hi = arr.length - 1, k = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (arr[mid] <= v) { k = mid; lo = mid + 1; } else hi = mid - 1; }
+    return k;
+  }
+  // Pose of every moving body at time t: its pose at the frame before t, blended toward the next frame
+  // when that frame moves it (bodies not listed in a frame stayed where they were).
+  function applyFrames(t) {
+    const f = lastAtOrBefore(frameT, t);
+    const alpha = f >= 0 && f + 1 < frameT.length ? Math.min(1, (t - frameT[f]) / (frameT[f + 1] - frameT[f])) : 0;
+    for (const tr of tracks.values()) {
+      const k = lastAtOrBefore(tr.f, f);
+      const a = k >= 0 ? tr.p.subarray(7 * k, 7 * k + 7) : tr.base;
+      const next = k + 1 < tr.f.length && tr.f[k + 1] === f + 1 ? tr.p.subarray(7 * k + 7, 7 * k + 14) : null;
+      if (!next || alpha === 0) { setPose(tr.group, a); continue; }
+      tr.group.position.set(a[0] + (next[0] - a[0]) * alpha, a[1] + (next[1] - a[1]) * alpha, a[2] + (next[2] - a[2]) * alpha);
+      qa.set(a[3], a[4], a[5], a[6]);
+      qb.set(next[3], next[4], next[5], next[6]);
+      tr.group.quaternion.slerpQuaternions(qa, qb, alpha);
+    }
+  }
+  function setPose(o, p) {
+    o.position.set(p[0], p[1], p[2]);
+    o.quaternion.set(p[3], p[4], p[5], p[6]);
+  }
+
+  // Chase camera target: the chassis body. The robot's forward axis is +y of its body frame;
+  // heading is a compass angle (0 = field +y, clockwise).
+  const robot = objects.get(W.robotId), forward = new THREE.Vector3();
+  function robotHeading() {
+    forward.set(0, 1, 0).applyQuaternion(robot.quaternion);
+    return Math.atan2(forward.x, forward.y);
+  }
+
+  // Camera modes
+  let mode = 'overview', tween = null, dirty = true;
+  const Z = new THREE.Vector3(0, 0, 1);
+  const follow = { pos: new THREE.Vector3(), heading: 0, offset: new THREE.Vector3() };
+  const buttons = document.querySelectorAll('[data-cam]');
+  buttons.forEach(b => {
+    b.addEventListener('click', () => setMode(b.dataset.cam, true));
+    if (b.dataset.cam === 'follow') b.hidden = !robot;
+  });
+  // Camera looking along -dir that just fits the field and its walls, centered in the view
+  const fieldCorners = [];
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [0, 12]) fieldCorners.push(new THREE.Vector3(x * (half + 2), y * (half + 2), floorTop + z));
+  function fitView(dir, target) {
+    const probe = camera.clone(), p = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
+    const extent = d => {
+      probe.position.copy(dir).multiplyScalar(d).add(target);
+      probe.lookAt(target);
+      probe.updateMatrixWorld();
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const c of fieldCorners) {
+        p.copy(c).project(probe);
+        if (p.z > 1 || p.z < -1) return null;
+        x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+      }
+      return { x0, x1, y0, y1 };
+    };
+    let d = 0;
+    for (let pass = 0; pass < 3; pass++) {
+      let lo = 20, hi = 2000;
+      for (let k = 0; k < 40; k++) {
+        const mid = (lo + hi) / 2, e = extent(mid);
+        if (e && Math.max(-e.x0, e.x1, -e.y0, e.y1) <= 0.94) hi = mid; else lo = mid;
+      }
+      d = hi;
+      const e = extent(d), ty = Math.tan(camera.fov * Math.PI / 360) * d;
+      probe.matrixWorld.extractBasis(right, up, p);
+      target.addScaledVector(right, (e.x0 + e.x1) / 2 * ty * camera.aspect).addScaledVector(up, (e.y0 + e.y1) / 2 * ty);
+    }
+    return { target, position: dir.clone().multiplyScalar(d).add(target) };
+  }
+  function setMode(m, animate) {
+    mode = m;
+    buttons.forEach(b => b.classList.toggle('on', b.dataset.cam === m));
+    let target, position;
+    if (m === 'follow') {
+      follow.heading = robotHeading();
+      follow.pos.copy(robot.position);
+      follow.offset.set(0, -50, 30);   // behind and above, in the robot's frame (+y forward)
+      target = follow.pos.clone().setZ(floorTop + 8);
+      position = target.clone().add(follow.offset.clone().applyAxisAngle(Z, -follow.heading));
+    } else {
+      const dir = m === 'top' ? new THREE.Vector3(0, -0.0001, 1) : new THREE.Vector3(0, -1, 0.9);
+      ({ target, position } = fitView(dir.normalize(), new THREE.Vector3(0, 0, floorTop)));
+    }
+    if (animate) tween = { t: 0, p0: camera.position.clone(), q0: controls.target.clone(), p1: position, q1: target };
+    else { camera.position.copy(position); controls.target.copy(target); controls.update(); }
+    dirty = true;
+  }
+  controls.addEventListener('start', () => { tween = null; });
+
+  function followStep(dt) {
+    // Keep whatever the user did with the mouse, expressed in the robot's frame, then move with the robot
+    const toLocal = camera.position.clone().sub(controls.target).applyAxisAngle(Z, follow.heading);
+    follow.offset.copy(toLocal);
+    const k = 1 - Math.exp(-dt * 8);
+    if (follow.pos.distanceTo(robot.position) > 36) follow.pos.copy(robot.position);   // big jump (seek): snap
+    else follow.pos.lerp(robot.position, k);
+    const h = robotHeading();
+    follow.heading += ((((h - follow.heading) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) * k;
+    controls.target.copy(follow.pos).setZ(floorTop + 8);
+    camera.position.copy(follow.offset).applyAxisAngle(Z, -follow.heading).add(controls.target);
+  }
+
+  // Hover: body name, or the field coordinates on the floor
+  const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
+  const floorPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -floorTop), floorHit = new THREE.Vector3();
+  let hover = null;
+  renderer.domElement.addEventListener('pointermove', e => { hover = e.buttons ? null : { x: e.offsetX, y: e.offsetY }; if (!hover) tip.hidden = true; });
+  renderer.domElement.addEventListener('pointerleave', () => { hover = null; tip.hidden = true; });
+  function aim(x, y) {
+    pointer.set(x / renderer.domElement.clientWidth * 2 - 1, -y / renderer.domElement.clientHeight * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+  }
+  // Where the pointer ray meets the floor inside the field, or null
+  function onFloor() {
+    const p = raycaster.ray.intersectPlane(floorPlane, floorHit);
+    return p && Math.abs(p.x) <= half && Math.abs(p.y) <= half ? p : null;
+  }
+  function pick() {
+    const w = renderer.domElement.clientWidth;
+    aim(hover.x, hover.y);
+    const hit = raycaster.intersectObjects(pickables, false).find(h => h.object.userData.body.kind !== 'floor');
+    const floor = hit ? null : onFloor();
+    tip.hidden = !hit && !floor;
+    if (hit) {
+      const b = hit.object.userData.body;
+      tip.textContent = b.name + (b.name.toLowerCase().includes(b.kind) ? '' : ' (' + b.kind + ')');
+    } else if (floor) tip.textContent = `x ${floor.x.toFixed(1)}, y ${floor.y.toFixed(1)}`;
+    if (!tip.hidden) {
+      tip.style.left = Math.min(hover.x + 12, w - tip.offsetWidth - 4) + 'px';
+      tip.style.top = Math.max(hover.y - 26, 4) + 'px';
+    }
+    hover = null;
+  }
+  // Click on the floor: measure a point (shift-click: a second point). A press and release without dragging,
+  // so orbiting never places a point.
+  let press = null;
+  renderer.domElement.addEventListener('pointerdown', e => {
+    press = e.button === 0 ? { x: e.offsetX, y: e.offsetY } : null;
+    if (e.shiftKey) e.preventDefault();
+  });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (!press || e.button !== 0) return;
+    const moved = Math.hypot(e.offsetX - press.x, e.offsetY - press.y);
+    press = null;
+    if (moved > 4) return;
+    aim(e.offsetX, e.offsetY);
+    const p = onFloor();
+    if (p) R.setPoint(p.x, p.y, e.shiftKey);
+  });
+
+  function size() {
+    const w = stage.clientWidth;
+    const h = Math.round(Math.max(320, Math.min(w * 0.72, window.innerHeight - 130)));
+    stage.style.height = h + 'px';
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    dirty = true;
+  }
+
+  // Render only when something changed; redraw the shadows only when something in the scene moved
+  let shadowsDirty = true;
+  const lastPos = new THREE.Vector3(), lastQuat = new THREE.Quaternion();
+  let lastTs = 0;
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    const dt = lastTs ? Math.min((ts - lastTs) / 1000, 0.1) : 0;
+    lastTs = ts;
+    if (tween) {
+      tween.t = Math.min(1, tween.t + dt / 0.6);
+      const e = tween.t * tween.t * (3 - 2 * tween.t);
+      if (mode === 'follow') {   // the chase point keeps moving during the transition
+        tween.q1.copy(follow.pos).setZ(floorTop + 8);
+        tween.p1.copy(follow.offset).applyAxisAngle(Z, -follow.heading).add(tween.q1);
+        follow.pos.lerp(robot.position, 1 - Math.exp(-dt * 8));
+      }
+      camera.position.lerpVectors(tween.p0, tween.p1, e);
+      controls.target.lerpVectors(tween.q0, tween.q1, e);
+      camera.lookAt(controls.target);
+      if (tween.t >= 1) { tween = null; controls.update(); }
+    } else {
+      controls.update(dt);
+      if (mode === 'follow' && robot) followStep(dt);
+    }
+    if (hover) pick();
+    if (dirty || !camera.position.equals(lastPos) || !camera.quaternion.equals(lastQuat)) {
+      if (shadowsDirty) { renderer.shadowMap.needsUpdate = true; shadowsDirty = false; }
+      renderer.render(scene, camera);
+      lastPos.copy(camera.position);
+      lastQuat.copy(camera.quaternion);
+      dirty = false;
+    }
+  }
+
+  R.onDraw((t, i) => {
+    applyFrames(t);
+    trueNow.geometry.setDrawRange(0, i + 1);
+    beliefNow.geometry.setDrawRange(0, i + 1);
+    updateOverlays(t, i);
+    dirty = shadowsDirty = true;
+  });
+  R.onTheme(applyTheme);
+  applyTheme();
+
+  // Switch the page to the 3D layout: the 2D field becomes the minimap card
+  stage.prepend(renderer.domElement);
+  document.body.classList.add('has3d');
+  document.getElementById('view3d').hidden = false;
+  const minimap = document.getElementById('minimapCard');
+  minimap.append(document.getElementById('field'));
+  minimap.hidden = false;
+  new ResizeObserver(size).observe(stage);
+  size();
+  R.resize();
+  // A live reload keeps the camera: the mode, and the position (follow: the offset in the robot's frame)
+  R.camera = { get: () => ({ mode, position: camera.position.toArray(), target: controls.target.toArray(), offset: follow.offset.toArray() }) };
+  const kept = R.keep && R.keep.cam;
+  if (kept && (kept.mode !== 'follow' || robot)) {
+    if (kept.mode === 'follow') {
+      setMode('follow', false);
+      follow.offset.fromArray(kept.offset);
+      camera.position.copy(follow.offset).applyAxisAngle(Z, -follow.heading).add(controls.target);
+    } else {
+      mode = kept.mode;
+      buttons.forEach(b => b.classList.toggle('on', b.dataset.cam === mode));
+      camera.position.fromArray(kept.position);
+      controls.target.fromArray(kept.target);
+    }
+    controls.update();
+  } else setMode('overview', false);
+  requestAnimationFrame(loop);
+
+  // Robot CAD (SIM.world3d.robotModel): decoded and merged in the background while the rest of the scene
+  // is already shown. Until then, or if it fails, the robot bodies show their parts.
+  const status = document.getElementById('status3d');
+  if (W.robotModel) {
+    status.textContent = 'Loading robot model…';
+    status.hidden = false;
+    loadRobotModel(W.robotModel).then(() => { status.hidden = true; }, e => {
+      console.error('Robot CAD model unavailable:', e);
+      status.textContent = 'Robot model could not be loaded';
+      if (robot && !robot.children.some(c => c.userData.part)) {   // no parts to fall back to: a plain chassis box
+        const sim = window.SIM, chassis = new THREE.Mesh(new THREE.BoxGeometry(sim.width || 14, sim.length || 14, 4), material('#5c6370', 1, 'robot'));
+        chassis.position.z = 2.5;
+        chassis.castShadow = chassis.receiveShadow = true;
+        chassis.userData.body = W.bodies.find(b => b.id === W.robotId);
+        robot.add(chassis);
+        pickables.push(chassis);
+        dirty = shadowsDirty = true;
+      }
+      setTimeout(() => { status.hidden = true; }, 4000);
+    });
+  }
+
+  async function loadRobotModel(model) {
+    const t0 = performance.now();
+    const { GLTFLoader } = await import('three-gltf');
+    const bytes = decodeBase64(model.glb);
+    delete model.glb;   // the decoded copy is enough
+    const gltf = await new Promise((resolve, reject) => new GLTFLoader().parse(bytes.buffer, '', resolve, reject));
+    const json = gltf.parser.json, associations = gltf.parser.associations;
+    const hide = new Set(model.hide || []), nodeBody = model.nodeBody || {};
+    const cadToRobot = new THREE.Matrix4().fromArray(model.cadToRobot);
+    gltf.scene.updateMatrixWorld(true);
+
+    // Each node belongs to the body of its nearest listed ancestor-or-self (unlisted: the body of "base").
+    // Meshes are merged per body and material, with cadToRobot * (node world matrix in the CAD) baked in.
+    const batches = new Map();   // body id -> Map(material -> [mesh, ...])
+    const votes = new Map();     // material -> { metal, plastic, rubber }: triangles of parts whose names say so
+    (function walk(o, body, part) {
+      const a = associations.get(o);
+      const name = a && a.nodes !== undefined ? json.nodes[a.nodes].name : undefined;
+      if (name !== undefined && hide.has(name)) return;
+      if (name !== undefined && Object.hasOwn(nodeBody, name)) body = nodeBody[name];
+      if (name) part = name;
+      if (o.isMesh && objects.has(body)) {
+        if (!batches.has(body)) batches.set(body, new Map());
+        const byMaterial = batches.get(body);
+        if (!byMaterial.has(o.material)) byMaterial.set(o.material, []);
+        byMaterial.get(o.material).push(o);
+        const kind = partMaterial(part || '');
+        if (kind) {
+          if (!votes.has(o.material)) votes.set(o.material, { metal: 0, plastic: 0, rubber: 0 });
+          const g = o.geometry;
+          votes.get(o.material)[kind] += g.index ? g.index.count : g.attributes.position.count;
+        }
+      }
+      for (const c of o.children) walk(c, body, part);
+    })(gltf.scene, nodeBody.base ?? W.robotId, '');
+    // glTF's default is bare metal (metalness 1, roughness 1): give each material the finish of the parts that use it
+    for (const mat of new Set([...batches.values()].flatMap(m => [...m.keys()]))) robotFinish(mat, votes.get(mat));
+
+    const M = new THREE.Matrix4(), N = new THREE.Matrix3(), v = new THREE.Vector3();
+    let triangles = 0;
+    for (const [id, byMaterial] of batches) {
+      await new Promise(r => setTimeout(r));   // keep the page responsive between bodies
+      const group = objects.get(id), box = new THREE.Box3();
+      for (const [mat, meshes] of byMaterial) {
+        let nv = 0, ni = 0, flat = false;
+        for (const m of meshes) {
+          const g = m.geometry;
+          // No normals (import-robot.py's simplified parts): shaded flat, so their edges stay sharp
+          if (!g.attributes.normal) { g.computeVertexNormals(); flat = true; }
+          nv += g.attributes.position.count;
+          ni += g.index ? g.index.count : g.attributes.position.count;
+        }
+        const pos = new Float32Array(3 * nv), nor = new Float32Array(3 * nv), index = new Uint32Array(ni);
+        let ov = 0, oi = 0;
+        for (const m of meshes) {
+          const g = m.geometry, P = g.attributes.position, Nr = g.attributes.normal;
+          M.multiplyMatrices(cadToRobot, m.matrixWorld);
+          N.getNormalMatrix(M);
+          for (let i = 0; i < P.count; i++) {
+            v.fromBufferAttribute(P, i).applyMatrix4(M).toArray(pos, 3 * (ov + i));
+            v.fromBufferAttribute(Nr, i).applyMatrix3(N).normalize().toArray(nor, 3 * (ov + i));
+          }
+          const flip = M.determinant() < 0, n = g.index ? g.index.count : P.count;
+          for (let i = 0; i < n; i += 3) {
+            const a = g.index ? g.index.getX(i) : i, b = g.index ? g.index.getX(i + 1) : i + 1, c = g.index ? g.index.getX(i + 2) : i + 2;
+            index[oi + i] = ov + a;
+            index[oi + i + 1] = ov + (flip ? c : b);
+            index[oi + i + 2] = ov + (flip ? b : c);
+          }
+          ov += P.count;
+          oi += n;
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geometry.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+        geometry.setIndex(new THREE.BufferAttribute(index, 1));
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+        box.union(geometry.boundingBox);
+        if (flat) { mat.flatShading = true; mat.needsUpdate = true; }
+        const mesh = new THREE.Mesh(geometry, mat);
+        mesh.castShadow = mesh.receiveShadow = true;
+        group.add(mesh);
+        triangles += ni / 3;
+      }
+      // The CAD replaces the body's parts; hovering uses an invisible box (raycasting the CAD itself is too slow)
+      for (const c of group.children) if (c.userData.part) c.visible = false;
+      for (let i = pickables.length - 1; i >= 0; i--) if (pickables[i].parent === group) pickables.splice(i, 1);
+      const proxy = new THREE.Mesh(new THREE.BoxGeometry(...box.getSize(v).toArray()), new THREE.MeshBasicMaterial());
+      proxy.position.copy(box.getCenter(v));
+      proxy.visible = false;
+      proxy.userData.body = W.bodies.find(b => b.id === id);
+      group.add(proxy);
+      pickables.push(proxy);
+    }
+    dirty = shadowsDirty = true;
+    window.robotModelStats = { triangles, ms: Math.round(performance.now() - t0) };
+    console.info('Robot CAD model:', window.robotModelStats);
+  }
+}
+
+// Field plastics in the Pantone colors the field CAD names (sim palette -> that Pantone's sRGB)
+const PANTONE = {
+  '#d62f2f': '#d50032',   // PMS 199 C, Bright Red
+  '#2a6fd6': '#00a3e0',   // PMS 299 C, Bright Blue
+  '#f2c41c': '#ffd100',   // Yellow
+  '#2b2f36': '#54585a',   // PMS 425 C, Dark Gray (cups)
+};
+const TILE_THICKNESS = 0.63;   // foam tiles, on the venue floor
+// Override's tape (field CAD 276-9250-000, its "Tape-" parts): top-face triangles, x y pairs in field inches
+const TAPE = {
+  white: [12.39,-11.68,59.52,-57.76,12.92,-11.15,12.39,-11.68,59,-58.29,59.52,-57.76,23.02,0,12.92,-11.15,24.07,0,0,-23.02,0,-24.07,11.15,-12.92,-11.77,-12.3,0,-24.07,0,-23.02,12.3,11.77,23.02,0,24.07,0,-59.62,-59.09,-59.09,-59.62,-11.77,-12.3,-12.3,-11.77,-59.62,-59.09,-11.77,-12.3,11.77,12.3,59.62,59.09,59.09,59.62,11.77,12.3,12.3,11.77,59.62,59.09,-24.07,0,-12.3,-11.77,-23.02,0,-24.07,0,-23.02,0,-12.92,11.15,0,24.07,0,23.02,11.77,12.3,-11.15,12.92,0,23.02,0,24.07,-59.52,57.76,-12.39,11.68,-59,58.29,-59.52,57.76,-12.92,11.15,-12.39,11.68,-11.68,12.39,-59,60.76,-59.52,60.23,-11.68,12.39,-11.15,12.92,-59,60.76,11.68,-12.39,59,-60.76,59.52,-60.23,11.68,-12.39,11.15,-12.92,59,-60.76,0,23.02,-11.68,12.39,-23.02,0,-11.68,12.39,-12.39,11.68,-23.02,0,-12.39,11.68,-12.92,11.15,-23.02,0,0,23.02,-11.15,12.92,-11.68,12.39,-23.02,0,-12.3,-11.77,0,-23.02,-12.3,-11.77,-11.77,-12.3,0,-23.02,0,-23.02,12.92,-11.15,23.02,0,0,-23.02,12.39,-11.68,12.92,-11.15,0,-23.02,11.68,-12.39,12.39,-11.68,0,-23.02,11.15,-12.92,11.68,-12.39,23.02,0,11.77,12.3,0,23.02,23.02,0,12.3,11.77,11.77,12.3],
+  red: [-71.21,-45.95,-59.62,-46.7,-58.87,-45.95,-71.21,-46.7,-59.62,-46.7,-71.21,-45.95,-58.87,-71.29,-58.87,-45.95,-59.62,-46.7,-59.62,-71.29,-58.87,-71.29,-59.62,-46.7,-71.21,45.95,-58.87,45.95,-59.62,46.7,-71.21,46.7,-71.21,45.95,-59.62,46.7,-58.87,71.29,-59.62,46.7,-58.87,45.95,-59.62,71.29,-59.62,46.7,-58.87,71.29],
+  blue: [71.21,-45.95,58.87,-45.95,59.62,-46.7,71.21,-46.7,71.21,-45.95,59.62,-46.7,58.87,-71.29,59.62,-46.7,58.87,-45.95,59.62,-71.29,59.62,-46.7,58.87,-71.29,71.21,45.95,59.62,46.7,58.87,45.95,71.21,46.7,59.62,46.7,71.21,45.95,58.87,71.29,58.87,45.95,59.62,46.7,59.62,71.29,58.87,71.29,59.62,46.7],
+};
+
+// Image-based lighting: a dim hall (z up) with rows of bright ceiling lights and two soft side panels,
+// prefiltered once (PMREM). It lights everything softly and gives metal and plastic their reflections.
+function venueEnvironment(renderer) {
+  const env = new THREE.Scene(), box = new THREE.BoxGeometry(1, 1, 1);
+  const add = (r, g, b, size, at) => {
+    const m = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b), side: THREE.DoubleSide }));
+    m.scale.fromArray(size);
+    m.position.fromArray(at);
+    env.add(m);
+  };
+  add(0.22, 0.22, 0.23, [90, 90, 32], [0, 0, 13]);       // hall walls and ceiling
+  add(0.09, 0.09, 0.095, [89, 89, 0.1], [0, 0, -2.9]);   // floor
+  for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) add(7, 6.8, 6.4, [11, 2.4, 0.1], [j * 17, i * 13, 28.8]);
+  for (const s of [-1, 1]) add(2.4, 2.45, 2.6, [0.1, 50, 9], [s * 44.8, 0, 9]);
+  for (const s of [-1, 1]) add(1.6, 1.6, 1.65, [50, 0.1, 7], [0, s * 44.8, 8]);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const texture = pmrem.fromScene(env, 0.03).texture;
+  pmrem.dispose();
+  box.dispose();
+  env.traverse(o => o.material && o.material.dispose());
+  return texture;
+}
+
+// The foam tiles as one texture: 6 x 6 gray tiles (each a slightly different batch), foam grain, interlocking
+// seams, and (Override) the tape lines. The same texture bumps the surface, so seams read as grooves.
+function fieldFloorMaterial(half, override, anisotropy) {
+  const N = 2048, k = N / (2 * half), tile = 2 * half / 6;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = N;
+  const g = canvas.getContext('2d');
+  let seed = 917;
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
+    const s = 146 + (random() - 0.5) * 8;
+    g.fillStyle = `rgb(${s},${s + 2},${s + 5})`;
+    g.fillRect(Math.round(i * tile * k), Math.round(j * tile * k), Math.ceil(tile * k) + 1, Math.ceil(tile * k) + 1);
+  }
+  const image = g.getImageData(0, 0, N, N), d = image.data;
+  for (let p = 0; p < d.length; p += 4) {
+    const n = (random() - 0.5) * 9;
+    d[p] += n; d[p + 1] += n; d[p + 2] += n;
+  }
+  g.putImageData(image, 0, 0);
+  // Seams: each tile edge is a row of interlocking tabs (12 per edge)
+  const teeth = 12, a = 0.3 * k, step = tile * k / teeth;
+  g.lineJoin = 'round';
+  for (const [style, width] of [['rgba(0, 0, 0, 0.1)', 4], ['rgba(40, 42, 46, 0.6)', 1.3]]) {
+    g.strokeStyle = style;
+    g.lineWidth = width;
+    for (let i = 1; i < 6; i++) for (const vertical of [true, false]) {
+      const c = i * tile * k;
+      g.beginPath();
+      for (let s = 0; s < 6 * teeth; s++) {
+        const o = s % 2 ? a : -a;
+        for (const u of [s * step + step * 0.12, (s + 1) * step - step * 0.12]) vertical ? g.lineTo(c + o, u) : g.lineTo(u, c + o);
+      }
+      g.stroke();
+    }
+  }
+  if (override) {
+    for (const [color, tris] of [['#f2f2ee', TAPE.white], [PANTONE['#d62f2f'], TAPE.red], [PANTONE['#2a6fd6'], TAPE.blue]]) {
+      g.fillStyle = g.strokeStyle = color;
+      g.lineWidth = 0.6;   // closes the hairlines between neighboring triangles
+      g.beginPath();
+      for (let t = 0; t < tris.length; t += 6) {
+        for (let v = 0; v < 6; v += 2) g[v ? 'lineTo' : 'moveTo']((tris[t + v] + half) * k, (half - tris[t + v + 1]) * k);
+        g.closePath();
+      }
+      g.fill();
+      g.stroke();
+    }
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = anisotropy;
+  return new THREE.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 1.2, roughness: 0.93, metalness: 0 });
+}
+
+// One side of the field perimeter (VEX 276-7596): aluminum extrusion rails at the bottom and top, posts at the
+// segment joints and at one corner, T-slots along the rails, and a clear polycarbonate panel between the rails.
+// Built in the wall body's own frame from its box (its inner face is at -y); heights from the field CAD.
+let perimeterLook = null;
+function perimeterSide(geometry, baseZ, half, floorTop) {
+  perimeterLook ??= {
+    metal: new THREE.MeshStandardMaterial({ color: 0xc9cdd2, metalness: 0.8, roughness: 0.42 }),   // clear-anodized
+    slot: new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.7 }),
+    panel: new THREE.MeshStandardMaterial({ color: 0xf2f8f6, roughness: 0.04, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide }),
+  };
+  geometry.computeBoundingBox();
+  const b = geometry.boundingBox, depth = b.max.y - b.min.y, yc = (b.min.y + b.max.y) / 2, end = b.max.x - depth;
+  const z = h => floorTop + h - baseZ;   // height above the tiles -> the wall's frame
+  const metal = [], slot = [], panel = [];
+  const box = (list, x, y, h0, h1, sx, sy) => list.push(new THREE.BoxGeometry(sx, sy, h1 - h0).translate(x, y, z((h0 + h1) / 2)));
+  box(metal, 0, yc, -TILE_THICKNESS, 2.48, 2 * end, depth);             // bottom rail
+  box(metal, 0, yc, 9.01, 11.51, 2 * end, depth);                      // top rail
+  for (const s of [-1, 1]) box(metal, s * 2 * half / 6, yc, 2.48, 9.01, 3, depth);   // joint posts
+  box(metal, end + depth / 2, yc, -TILE_THICKNESS, 11.51, depth, depth);   // corner post
+  for (const h of [0.9, 10.26]) box(slot, 0, b.min.y - 0.01, h - 0.16, h + 0.16, 2 * end, 0.04);
+  box(panel, 0, b.min.y + 0.2, 1.98, 9.38, 2 * end, 0.09);
+  const side = new THREE.Group();
+  for (const [list, material, shadows] of [[metal, perimeterLook.metal, true], [slot, perimeterLook.slot, false], [panel, perimeterLook.panel, false]]) {
+    const mesh = new THREE.Mesh(mergeGeometries(list), material);
+    mesh.castShadow = shadows;
+    mesh.receiveShadow = !material.transparent;
+    side.add(mesh);
+  }
+  return side;
+}
+
+function mergeGeometries(list) {
+  let nv = 0, ni = 0;
+  for (const g of list) { nv += g.attributes.position.count; ni += g.index.count; }
+  const pos = new Float32Array(3 * nv), nor = new Float32Array(3 * nv), index = new Uint32Array(ni);
+  let ov = 0, oi = 0;
+  for (const g of list) {
+    pos.set(g.attributes.position.array, 3 * ov);
+    nor.set(g.attributes.normal.array, 3 * ov);
+    for (let i = 0; i < g.index.count; i++) index[oi + i] = g.index.array[i] + ov;
+    ov += g.attributes.position.count;
+    oi += g.index.count;
+    g.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  merged.setIndex(new THREE.BufferAttribute(index, 1));
+  return merged;
+}
+
+// Robot CAD finish from part names (the CAD exports colors only): metal, plastic, rubber, or null when unknown
+function partMaterial(name) {
+  if (/nylon|\babs\b|plastic|delrin|spacer|bearing|retainer|motor|gear|sprocket|overmold|chain|brain|battery|radio|sensor/i.test(name)) return 'plastic';
+  if (/wheel|tire|tread/i.test(name)) return 'rubber';
+  if (/steel|alumin|bronze|c-chan|channel|standoff|screw|bolt|nut|washer|insert|shaft|axle|plate|gusset|collar|cylinder|piston|bracket/i.test(name)) return 'metal';
+  return null;
+}
+function robotFinish(mat, vote) {
+  const c = mat.color, lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  const chroma = Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+  const kind = vote ? (vote.metal >= vote.plastic && vote.metal >= vote.rubber ? 'metal' : vote.plastic >= vote.rubber ? 'plastic' : 'rubber')
+    : lum > 0.3 && chroma < 0.15 ? 'metal' : 'plastic';
+  if (kind === 'metal' && lum > 0.06) {   // bare aluminum and steel: CAD whites are too bright for a metal's reflectance
+    Object.assign(mat, { metalness: 1, roughness: 0.4 });
+    if (lum > 0.6) c.multiplyScalar(0.6 / lum);
+  } else if (kind === 'metal') Object.assign(mat, { metalness: 0, roughness: 0.36 });   // black anodized aluminum: a satin dark coat
+  else if (kind === 'rubber') Object.assign(mat, { metalness: 0, roughness: 0.85 });
+  else Object.assign(mat, { metalness: 0, roughness: lum < 0.05 ? 0.55 : 0.42 });
+}
+
+function decodeBase64(s) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s);
+  const bin = atob(s), out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function buildGeometry({ positions: P, indices: I }) {
+  const nt = I.length / 3, nv = P.length / 3;
+  const fn = new Float32Array(nt * 3), fw = new Float32Array(nt);
+  const count = new Int32Array(nv + 1);
+  for (let f = 0; f < nt; f++) {
+    const a = 3 * I[3 * f], b = 3 * I[3 * f + 1], c = 3 * I[3 * f + 2];
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+    const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 0) { fn[3 * f] = nx / len; fn[3 * f + 1] = ny / len; fn[3 * f + 2] = nz / len; }
+    fw[f] = len;
+    for (let k = 0; k < 3; k++) count[I[3 * f + k] + 1]++;
+  }
+  for (let v = 0; v < nv; v++) count[v + 1] += count[v];
+  const faces = new Int32Array(3 * nt), fill = count.slice(0, nv);
+  for (let f = 0; f < nt; f++) for (let k = 0; k < 3; k++) faces[fill[I[3 * f + k]]++] = f;
+  const pos = new Float32Array(9 * nt), nor = new Float32Array(9 * nt), crease = Math.cos(35 * Math.PI / 180);
+  for (let f = 0; f < nt; f++) for (let k = 0; k < 3; k++) {
+    const v = I[3 * f + k], o = 9 * f + 3 * k;
+    pos[o] = P[3 * v]; pos[o + 1] = P[3 * v + 1]; pos[o + 2] = P[3 * v + 2];
+    let x = 0, y = 0, z = 0;
+    for (let j = count[v]; j < count[v + 1]; j++) {
+      const g = faces[j];
+      if (fn[3 * f] * fn[3 * g] + fn[3 * f + 1] * fn[3 * g + 1] + fn[3 * f + 2] * fn[3 * g + 2] < crease) continue;
+      x += fn[3 * g] * fw[g]; y += fn[3 * g + 1] * fw[g]; z += fn[3 * g + 2] * fw[g];
+    }
+    const len = Math.hypot(x, y, z) || 1;
+    nor[o] = x / len; nor[o + 1] = y / len; nor[o + 2] = z / len;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+if (R && W && W.bodies) {
+  try { start(); } catch (e) { console.error('3D view unavailable:', e); }
+}
 </script>
 </body>
 </html>

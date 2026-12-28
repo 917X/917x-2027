@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "body-model.h"
 #include "drive-model.h"
 
 namespace rwsim {
@@ -25,6 +26,10 @@ namespace rwsim {
     std::vector<DistanceMount> distance_sensors;
     DriveModel drive;            // Drivetrain physics
     bool drive_from_profile = false;  // false = estimate the default drive from the motors and wheels
+    BodyModel body;              // Footprint, weight and mechanisms (sim/robot-body.txt)
+    bool has_body = false;       // false = a robot_size_in square, mechanism motors spin freely
+    bool use_3d = false;         // The 3D world (physics3d.cpp); false = the flat model
+    std::string sim_dir = "sim"; // Where robot-shapes.txt, the CAD and vendor/ are
   };
 
   // The simulated field and how realistic the robot is
@@ -32,7 +37,8 @@ namespace rwsim {
     double start_x = -35, start_y = -60, start_heading_deg = 0; // Field-centered inches, compass heading
     double field_half_in = 70.25;
     bool override_field = true; // Override goals, loaders and wall stacks (otherwise walls only)
-    bool realistic = true;      // Wheel slip, IMU error, sensor noise and delay
+    bool realistic = true;      // Wheel slip and the rest (set from realism: level over 0)
+    RealismModel realism;       // Run-to-run variation (realism.h)
     unsigned seed = 1;
     double time_limit_s = 15;
   };

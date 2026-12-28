@@ -1,0 +1,67 @@
+# 917X robot body for the simulator (body-model.h). The simulator uses this automatically;
+# --flat runs the old flat model instead of the 3D world, --no-body ignores this file.
+# GUESS = not measured on the robot yet. Ports are the ones in src/rw-config.cpp.
+
+width_in = 13.75  # side to side (the CAD's drive)
+length_in = 14.2  # front to back
+mass_lb = 12.5
+
+# The code's field frame is the official field drawing turned -90 degrees: the red loaders are at y = -66.5
+field_turn_deg = -90
+sensor_height_in = 11  # GUESS: the field distance sensors' height, above pins and alliance goals
+
+# Robot CAD: robot.glb is made from the robot's STEP by import-robot.py (robot-parts.txt says which parts move with
+# which body). import-cad.py turns it into robot-shapes.txt; run-sim.sh reruns that when this file or the CAD changes
+cad.file = robot.glb
+cad.units = m
+cad.forward = +y                   # the claw end (the toggler is at the back)
+cad.up = +z
+cad.origin = 0.1745 0.178 -0.0379  # between the wheels, on the floor
+cad.body.chassis = base
+cad.body.mid = mid                 # the lift's middle stages (drawn halfway up, not simulated)
+cad.body.carriage = front          # the lift's inner stages: the arm's pivot drive rides on them
+cad.body.arm = arm
+cad.body.claw = claw
+cad.min_part_in = 0.75             # smaller parts (screws, nuts) don't collide
+
+# Lift: string winch, liftMotors {18, -2} (11 W, 200 rpm), liftRotation 17.
+# From 60 runs of logs (Nov 28-30): 2.56 sensor degrees per motor degree.
+lift.motors = 18 2
+lift.motor_watts = 11
+lift.sensor = 17
+lift.sensor_per_motor = 2.56
+lift.in_per_sensor_deg = 0.0075  # GUESS: the CAD's 0.87 in spool, with the sensor on the spool
+lift.friction = 0.03             # GUESS
+lift.slack_deg = 60              # GUESS: motor degrees of loose string at the bottom before it winds the other way
+lift.top_deg = 1500              # GUESS: top of travel (motor degrees, ~29 in; back L6 is 3345 sensor degrees)
+lift.load = 0.12                 # flat model only (the 3D world weighs the carriage)
+lift.time_constant_s = 0.08      # flat model only
+
+# Arm: pivotMotors {11, -15} (5.5 W). Angles in arm degrees from the front stop (the CAD's pose), where homing
+# zeroes it. 0.267 arm degrees per motor degree, from the logs.
+arm.motors = 11 15
+arm.motor_watts = 5.5
+arm.ratio = 3.75             # motor degrees per arm degree
+arm.back_stop = 187          # GUESS: ~700 motor degrees from the front stop
+arm.start_angle = 187        # the arm starts on the back stop
+arm.friction = 0.04          # GUESS
+arm.level_angle = 0          # flat model only
+arm.load = 0.15              # flat model only
+arm.time_constant_s = 0.05   # flat model only
+
+# Claw (3D): pistons and sensor, positions in the robot frame at the CAD's pose (inches: x right, y forward, z up)
+claw.grip_port = G           # clawPiston: on = open
+claw.open_value = 1
+claw.tilt_port = H           # clawPivotPiston
+claw.tilt_deg = 20           # GUESS
+claw.sensor = 12             # clawDistance
+claw.preload = 1             # the match preload starts in the jaws
+claw.grip_box = -1.0 1.0 6.0 9.8 5.0 8.0   # between the jaws (from the CAD)
+claw.sensor_pos = 0 6.26 6.53              # the CAD's claw distance sensor, looking forward
+
+# Skills match loads through the red loaders (east and west in the code's field frame), in the order the drive team
+# drops them in, the first standing in the loader at the start: combo = a pin standing in a cup, bare = a pin on its
+# own. Past the list, combos. none = that loader isn't used (RSC4: all 7 start off the field). Skills V2: all 7 through
+# the east loader - goal 1 takes the first three, goal 2 the bare pin and the last three
+loads.east = combo combo combo bare
+loads.west = none

@@ -1,0 +1,25 @@
+# Which parts of the robot's STEP move with which simulated body (import-robot.py). Unlisted parts are the base
+# (chassis). A part is its name in the assembly, or the end of its path when the name isn't unique.
+
+# Lift: each cascade side has a fixed upright (31), a middle stage (29) and the inner stage (27) the arm rides on
+mid = Right cascade lift:1/29 - 2x C-Chan:1
+mid = Left cascade lift:1/29 - 2x C-Chan (1):1
+front = Right cascade lift:1/27 - 2x C-Chan:1
+front = Left cascade lift:1/27 - 2x C-Chan (1):1
+front = Fixed pivot drive (1):1
+
+# Arm, with the wrist tilt cylinders and the bearings it carries
+arm = Rotating arm (1):1
+arm = Arm claw and differential updates:1/Claw tilt cylinder:1
+arm = Arm claw and differential updates:1/Piston rod collar:1
+arm = Arm claw and differential updates:1/Bearing Flat:1
+arm = Arm claw and differential updates:1/Bearing Flat:2
+claw = Claw:1
+
+joint arm = 174.5 165 291        # the arm's pivot standoff
+joint claw = 174.5 317.5 138.5   # the wrist's pivot screws
+
+hide = Field parts:1                                        # the field tile, cup and pin the CAD shows
+hide = 3rd override superclean/0.750 Torx (Star) Screw (8-32, Steel):1   # stray, above the robot
+hide = 3rd override superclean/Washer, 0.0625 (Teflon):1                 # with it
+hide = Claw:1/0.750 Torx (Star) Screw (8-32, Steel):2      # stray, behind the robot

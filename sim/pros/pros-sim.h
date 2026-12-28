@@ -254,10 +254,10 @@ class Motor {
   }
   double get_actual_velocity(uint8_t index = 0) const { (void)index; return rwsim::motorRpm(sim_); }
   double get_temperature(uint8_t index = 0) const { (void)index; return 30; }
-  int32_t get_current_draw(uint8_t index = 0) const { (void)index; return 500; }
-  int32_t get_voltage(uint8_t index = 0) const { (void)index; return 12000; }
-  double get_power(uint8_t index = 0) const { (void)index; return 0; }
-  double get_torque(uint8_t index = 0) const { (void)index; return 0; }
+  int32_t get_current_draw(uint8_t index = 0) const { (void)index; return (int32_t)std::lround(rwsim::motorCurrentMa(sim_)); }
+  int32_t get_voltage(uint8_t index = 0) const { (void)index; return (int32_t)std::lround(rwsim::motorAppliedMv(sim_)); }
+  double get_power(uint8_t index = 0) const { (void)index; return std::fabs(rwsim::motorAppliedMv(sim_) * rwsim::motorCurrentMa(sim_)) / 1e6; }
+  double get_torque(uint8_t index = 0) const { (void)index; return rwsim::motorTorqueNm(sim_); }
   double get_efficiency(uint8_t index = 0) const { (void)index; return 50; }
   int32_t is_over_temp(uint8_t index = 0) const { (void)index; return 0; }
   int32_t is_reversed(uint8_t index = 0) const { (void)index; return port_ < 0; }
@@ -334,9 +334,12 @@ class MotorGroup {
     return velocities;
   }
   double get_temperature(uint8_t index = 0) const { (void)index; return 30; }
-  int32_t get_current_draw(uint8_t index = 0) const { (void)index; return 500; }
-  int32_t get_voltage(uint8_t index = 0) const { (void)index; return 12000; }
-  double get_power(uint8_t index = 0) const { (void)index; return 0; }
+  int32_t get_current_draw(uint8_t index = 0) const { return index < sims_.size() ? (int32_t)std::lround(rwsim::motorCurrentMa(sims_[index])) : PROS_ERR; }
+  int32_t get_voltage(uint8_t index = 0) const { return index < sims_.size() ? (int32_t)std::lround(rwsim::motorAppliedMv(sims_[index])) : PROS_ERR; }
+  double get_power(uint8_t index = 0) const {
+    return index < sims_.size() ? std::fabs(rwsim::motorAppliedMv(sims_[index]) * rwsim::motorCurrentMa(sims_[index])) / 1e6 : PROS_ERR_F;
+  }
+  double get_torque(uint8_t index = 0) const { return index < sims_.size() ? rwsim::motorTorqueNm(sims_[index]) : PROS_ERR_F; }
   int32_t is_over_temp(uint8_t index = 0) const { (void)index; return 0; }
   int8_t get_port(uint8_t index = 0) const { return index < ports_.size() ? ports_[index] : 0; }
   std::vector<int8_t> get_port_all() const { return ports_; }
@@ -438,14 +441,20 @@ class Optical {
 };
 }  // namespace v5
 
-// The three-wire ports: outputs remember what they were set to, inputs read as untouched
+// The three-wire ports: outputs tell the simulator (pistons can move things there), inputs read as untouched
+inline int32_t adiPortNumber(uint8_t port) {
+  if (port >= 'a' && port <= 'h') return port - 'a' + 1;
+  if (port >= 'A' && port <= 'H') return port - 'A' + 1;
+  return port;
+}
 namespace adi {
 class DigitalOut {
+  int32_t port_;
   bool value_;
 
  public:
-  explicit DigitalOut(uint8_t port, bool init_state = LOW) : value_(init_state) { (void)port; }
-  int32_t set_value(bool value) { value_ = value; return 1; }
+  explicit DigitalOut(uint8_t port, bool init_state = LOW) : port_(adiPortNumber(port)), value_(init_state) { rwsim::adiWrite(port_, value_); }
+  int32_t set_value(bool value) { value_ = value; rwsim::adiWrite(port_, value_); return 1; }
   bool get_value() const { return value_; }
 };
 
@@ -465,16 +474,17 @@ class AnalogIn {
 };
 
 class Pneumatics {
-  bool extended_;
+  int32_t port_;
+  bool extended_, low_;
+
+  void write() { rwsim::adiWrite(port_, extended_ != low_); }
 
  public:
-  explicit Pneumatics(uint8_t port, bool start_extended, bool extended_is_low = false) : extended_(start_extended) {
-    (void)port;
-    (void)extended_is_low;
-  }
-  int32_t extend() { extended_ = true; return 1; }
-  int32_t retract() { extended_ = false; return 1; }
-  int32_t toggle() { extended_ = !extended_; return 1; }
+  explicit Pneumatics(uint8_t port, bool start_extended, bool extended_is_low = false)
+      : port_(adiPortNumber(port)), extended_(start_extended), low_(extended_is_low) { write(); }
+  int32_t extend() { extended_ = true; write(); return 1; }
+  int32_t retract() { extended_ = false; write(); return 1; }
+  int32_t toggle() { extended_ = !extended_; write(); return 1; }
   bool is_extended() const { return extended_; }
 };
 }  // namespace adi
