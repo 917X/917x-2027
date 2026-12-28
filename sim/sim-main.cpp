@@ -10,6 +10,7 @@
 #include "../custom/include/user.h"
 #endif
 #include "sim-engine.h"
+#include "live.h"
 
 #include <cctype>
 #include <cstdio>
@@ -44,11 +45,13 @@ namespace {
 const char* auton_function = "autonomous";
 void startRobot() { initialize(); }
 void runAuton() { autonomous(); }
+void runDriverControl() { opcontrol(); }
 void waitMsec(int msec) { pros::delay(msec); }
 #else
 const char* auton_function = "runAutonomous";
 void startRobot() { runPreAutonomous(); }
 void runAuton() { runAutonomous(); }
+void runDriverControl() { runDriver(); }
 void waitMsec(int msec) { vex::wait(msec, vex::msec); }
 #endif
 
@@ -66,6 +69,7 @@ struct Options {
   int detail = -1;      // --detail (-1: robot-body.txt's detail)
   double robot_size = 15;
   bool list = false;
+  bool live = false;
 };
 
 void usage() {
@@ -88,7 +92,9 @@ void usage() {
     "  --seed N               Random seed: which run (field setup, sensor errors, noise...). Same seed, same run\n"
     "  --profile FILE         Robot profile from fit-profile (default sim/robot-profile.txt if it exists)\n"
     "  --no-profile           Ignore the robot profile and use the default robot\n"
-    "  --out FILE             Where to write the replay\n");
+    "  --out FILE             Where to write the replay\n"
+    "  --live                 Driver control in real time, driven from the browser: sim/serve.py's driver page runs\n"
+    "                         this (http://localhost:8765/drive). No replay and no time limit\n");
 }
 
 bool parseStart(const char* text, rwsim::WorldSetup& world) {
@@ -104,6 +110,7 @@ Options parse(int argc, char** argv) {
       return argv[++i];
     };
     if (arg == "--list") opt.list = true;
+    else if (arg == "--live") opt.live = true;
     else if (arg == "--start") { if (!parseStart(next("--start"), opt.world)) { std::fprintf(stderr, "--start needs X,Y,HEADING\n"); std::exit(1); } }
     else if (arg == "--time") opt.world.time_limit_s = std::atof(next("--time"));
     else if (arg == "--ideal") opt.realism = 0;
@@ -213,6 +220,16 @@ int main(int argc, char** argv) {
     for (int i = 0; i < auton_count; i++) std::printf("  %s\n", auton_names[i]);
     std::fflush(stdout);
     std::_Exit(opt.list ? 0 : 1);
+  }
+
+  if (opt.live) {
+    std::printf("Driving live from x %.1f, y %.1f, heading %.1f (%s, %s field)\n", opt.world.start_x, opt.world.start_y,
+                opt.world.start_heading_deg, opt.world.realistic ? "realistic" : "ideal", opt.world.override_field ? "Override" : "empty");
+    rwsim::startRecording("Driver control", opt.viewer, opt.output.empty() ? "sim/out/drive.html" : opt.output);
+    rwsim::setCompetition(true, false);
+    rwsim::startLive();
+    runDriverControl();
+    rwsim::finishRun("driver control ended");
   }
 
   // Pick the routine like tapping it on the selector

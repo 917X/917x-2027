@@ -206,6 +206,7 @@ double frame_turn_deg = 0, frame_x = 0, frame_y = 0;
 bool frame_pending = false;
 double record_start = 0, next_record = 0;
 std::string run_name, viewer_path, output_path;
+void (*live_step)() = nullptr;  // Live driving (goLive): runs after every physics step, instead of recording
 
 // Run-to-run variation (realism.h): the settings, the errors drawn for this run, and the streams drawn from as it runs
 RealismModel real;
@@ -895,7 +896,7 @@ void resolveFrame(double raw_x, double raw_y, double raw_h) {
   frame_pending = false;
 }
 
-void recordSample() {
+Sample takeSample() {
   Sample s{};
   s.t = (now_ms - record_start) / 1000.0;
   s.tx = true_x;
@@ -922,8 +923,10 @@ void recordSample() {
   if (world3d && p3::hasLift()) s.lift = p3::carriageHeight() / (robot.body.lift.sensor_per_motor * robot.body.lift.in_per_sensor_deg);
   if (world3d && p3::hasArm()) s.arm = p3::armAngleDeg();
   s.touch = touching;
-  samples.push_back(s);
+  return s;
 }
+
+void recordSample() { samples.push_back(takeSample()); }
 
 std::string fmt(double value) { char buf[32]; std::snprintf(buf, sizeof(buf), "%.2f", value); return buf; }
 
@@ -963,6 +966,7 @@ void advanceTo(double target_ms) {
     now_ms += step;
     sampleDevices();
     progress++;
+    if (live_step) { live_step(); continue; }
     if (recording && now_ms >= next_record) {
       recordSample();
       next_record += 10;
@@ -1382,6 +1386,83 @@ void startRecording(const std::string& name, const std::string& viewer, const st
   next_record += 10;
 }
 
+// The replay's field and robot (SIM.half to SIM.start) and the 3D world (SIM.world3d), after a comma
+void writeSetup(std::ostream& data) {
+  data << ",\"half\":" << fmt(world.field_half_in) << ",\"size\":" << fmt(robot.robot_size_in)
+       << ",\"width\":" << fmt(robot.has_body ? robot.body.width_in : robot.robot_size_in)
+       << ",\"length\":" << fmt(robot.has_body ? robot.body.length_in : robot.robot_size_in)
+       << ",\"liftTop\":" << fmt(robot.has_body && robot.body.has_lift ? robot.body.lift.top_deg : 0)
+       << ",\"armBack\":" << fmt(robot.has_body && robot.body.has_arm ? robot.body.arm.back_stop : 0)
+       << ",\"armLevel\":" << fmt(robot.has_body && robot.body.has_arm ? robot.body.arm.level_angle : 0)
+       << ",\"override\":" << (world.override_field ? "true" : "false")
+       << ",\"realistic\":" << (world.realistic ? "true" : "false")
+       << ",\"start\":[" << fmt(world.start_x) << "," << fmt(world.start_y) << "," << fmt(world.start_heading_deg) << "]";
+  if (world3d) {
+    std::string glb = robot.body.cad_file.empty() ? "" : readFile(robot.sim_dir + "/" + robot.body.cad_file);
+    data << ",\"world3d\":" << p3::json(glb.empty() ? "" : base64(glb));
+  }
+}
+
+void goLive(void (*after_step)()) { live_step = after_step; }
+
+std::string liveHeader() {
+  std::ostringstream data;
+  data << "{\"name\":\"Driver control\",\"live\":true";
+  writeSetup(data);
+  data << ",\"samples\":[]}";
+  return data.str();
+}
+
+std::string liveState() {
+  Sample s = takeSample();
+  std::ostringstream data;
+  data << "{\"truth\":[" << fmt(s.tx) << "," << fmt(s.ty) << "," << fmt(s.th) << "],\"belief\":[" << fmt(s.bx) << ","
+       << fmt(s.by) << "," << fmt(s.bh) << "],\"odom\":[" << fmt(s.raw_x) << "," << fmt(s.raw_y) << "," << fmt(s.raw_h)
+       << "],\"volts\":[" << fmt(s.lv) << "," << fmt(s.rv) << "],\"lift\":" << fmt(s.lift) << ",\"arm\":" << fmt(s.arm)
+       << ",\"touch\":" << (s.touch ? 1 : 0);
+  // Every motor and sensor as the code reads it (ports as on the Brain: the simulator's port + 1)
+  data << ",\"motors\":[";
+  bool first = true;
+  for (auto& entry : motors()) {
+    const MotorState& m = entry.second;
+    int32_t p = entry.first;
+    bool left = std::count(robot.left_ports.begin(), robot.left_ports.end(), p) > 0;
+    bool right = std::count(robot.right_ports.begin(), robot.right_ports.end(), p) > 0;
+    const char* role = left ? "left drive" : right ? "right drive" : m.mech < 0 ? ""
+                     : mechs[m.mech].model.kind == MechanismModel::WINCH ? "lift" : "arm";
+    data << (first ? "" : ",") << "[" << p + 1 << ",\"" << role << "\"," << fmt(motorAppliedMv(p) / 1000) << ","
+         << fmt(motorRpm(p)) << "," << fmt(motorPositionDeg(p)) << "," << fmt(motorCurrentMa(p) / 1000) << "]";
+    first = false;
+  }
+  data << "],\"imu\":[";
+  first = true;
+  for (auto& entry : imus()) {
+    data << (first ? "" : ",") << "[" << entry.first + 1 << "," << fmt(imuRotationDeg(entry.first)) << ","
+         << fmt(imuRateDps(entry.first)) << "]";
+    first = false;
+  }
+  data << "],\"rotation\":[";
+  first = true;
+  for (auto& entry : trackers()) {
+    data << (first ? "" : ",") << "[" << entry.first + 1 << "," << fmt(rotationSensorDeg(entry.first)) << ","
+         << fmt(rotationSensorRpm(entry.first)) << "]";
+    first = false;
+  }
+  data << "],\"distance\":[";
+  first = true;
+  for (auto& entry : distances()) {
+    if (!entry.second.mounted) continue;
+    data << (first ? "" : ",") << "[" << entry.first + 1 << "," << fmt(entry.second.mm) << "]";
+    first = false;
+  }
+  data << "],\"adi\":\"";
+  for (int p = 1; p <= 8; p++) data << (adi_out[p] ? '1' : '0');
+  data << "\"";
+  if (world3d) data << ",\"poses\":[" << p3::livePoses() << "]";
+  data << "}";
+  return data.str();
+}
+
 [[noreturn]] void finishRun(const std::string& reason) {
   recordSample();
   double duration = samples.empty() ? 0 : samples.back().t;
@@ -1403,21 +1484,9 @@ void startRecording(const std::string& name, const std::string& viewer, const st
   data << "{\"name\":\"";
   for (char c : run_name) { if (c == '"' || c == '\\') data << '\\'; data << c; }
   data << "\",\"reason\":\"" << reason << "\",\"limit\":" << fmt(world.time_limit_s)
-       << ",\"half\":" << fmt(world.field_half_in) << ",\"size\":" << fmt(robot.robot_size_in)
-       << ",\"width\":" << fmt(robot.has_body ? robot.body.width_in : robot.robot_size_in)
-       << ",\"length\":" << fmt(robot.has_body ? robot.body.length_in : robot.robot_size_in)
-       << ",\"liftTop\":" << fmt(robot.has_body && robot.body.has_lift ? robot.body.lift.top_deg : 0)
-       << ",\"armBack\":" << fmt(robot.has_body && robot.body.has_arm ? robot.body.arm.back_stop : 0)
-       << ",\"armLevel\":" << fmt(robot.has_body && robot.body.has_arm ? robot.body.arm.level_angle : 0)
-       << ",\"override\":" << (world.override_field ? "true" : "false")
-       << ",\"realistic\":" << (world.realistic ? "true" : "false")
-       << ",\"start\":[" << fmt(world.start_x) << "," << fmt(world.start_y) << "," << fmt(world.start_heading_deg) << "]"
        << ",\"maxError\":" << fmt(max_error) << ",\"maxErrorT\":" << fmt(max_error_t)
        << ",\"endError\":" << fmt(end_error) << ",\"endHeadingError\":" << fmt(end_heading_error);
-  if (world3d) {
-    std::string glb = robot.body.cad_file.empty() ? "" : readFile(robot.sim_dir + "/" + robot.body.cad_file);
-    data << ",\"world3d\":" << p3::json(glb.empty() ? "" : base64(glb));
-  }
+  writeSetup(data);
   data << ",\"samples\":[";
   for (size_t i = 0; i < samples.size(); i++) {
     const Sample& s = samples[i];

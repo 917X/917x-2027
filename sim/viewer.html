@@ -1187,6 +1187,15 @@ function start() {
     o.position.set(p[0], p[1], p[2]);
     o.quaternion.set(p[3], p[4], p[5], p[6]);
   }
+  // Live driving (sim/drive.html via sim/serve.py): the bodies posed as the simulator streams them, one frame's
+  // entries [id, x, y, z, qx, qy, qz, qw]
+  R.livePoses = entries => {
+    for (const e of entries) {
+      const group = objects.get(e[0]);
+      if (group && group.matrixAutoUpdate !== false) setPose(group, e.slice(1));
+    }
+    dirty = shadowsDirty = true;
+  };
 
   // Chase camera target: the chassis body. The robot's forward axis is +y of its body frame;
   // heading is a compass angle (0 = field +y, clockwise).

@@ -2198,6 +2198,20 @@ double rayFromRobot(Vec robot_point, double angle_deg, double max_in) {
   return beamIn(robotToWorld(robot_point), dir, max_in, w->chassis);
 }
 
+std::string livePoses() {
+  std::string out;
+  for (size_t i = 0; i < w->things.size(); i++) {
+    const Thing& thing = w->things[i];
+    if (thing.is_static || !thing.record) continue;
+    double p[7];
+    bodyPose((int)i, p);
+    out += (out.empty() ? "[" : ",[") + std::to_string(i);
+    for (int k = 0; k < 7; k++) out += "," + fmt(p[k], k < 3 ? 3 : 4);
+    out += "]";
+  }
+  return out;
+}
+
 void recordFrame(double t) {
   if (w->frames.empty()) {
     w->time_offset = w->now - t;  // Events are stamped on the physics clock

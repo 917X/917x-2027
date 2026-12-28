@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RW Sim Drive</title>
+<!-- sim/serve.py serves this at /drive: viewer.html's style and 3D view, the live simulator's header as SIM -->
+<!--VIEWER_STYLE-->
+<style>
+  .keys { display: grid; grid-template-columns: auto auto 1fr; gap: 2px 10px; font-size: 12.5px; }
+  .keys kbd, .pad kbd { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--bg); }
+  .keys .v5 { color: var(--muted); }
+  .on-key { background: var(--true) !important; color: #fff; border-color: var(--true) !important; }
+  .pad { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  table.motors { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+  table.motors th { text-align: right; color: var(--muted); font-weight: 500; }
+  table.motors td { text-align: right; padding: 1px 4px; }
+  table.motors td:nth-child(2), table.motors th:nth-child(2) { text-align: left; }
+  .hud { right: 10px; top: 10px; left: auto; font-variant-numeric: tabular-nums; }
+  .stage:focus { outline: 2px solid var(--true); outline-offset: -2px; }
+</style>
+<script type="importmap">{"imports":{"three":"/vendor/three.module.min.js","three-orbit":"/vendor/OrbitControls.js","three-gltf":"/vendor/GLTFLoader.js"}}</script>
+</head>
+<body>
+<script>
+var SIM = /*LIVE_SIM*/null;
+var LIVE_VERSION = /*LIVE_VERSION*/0;
+</script>
+<header>
+  <h1>RW Sim Drive</h1>
+  <span class="sub">Driver control, live: <code>opcontrol()</code> → <code>runDriver()</code> on the empty field</span>
+  <span class="live" id="statusBadge">connecting</span>
+  <span class="live" id="rtfBadge" hidden></span>
+  <a class="live" href="/" style="margin-left:auto">Replay and Tune</a>
+</header>
+<main id="app">
+  <section class="field-wrap">
+    <div id="view3d" hidden>
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="Camera">
+          <button data-cam="follow">Chase</button><button data-cam="overview">Overview</button><button data-cam="top">Top</button>
+        </div>
+        <label hidden><input type="checkbox" id="paths3d"></label>
+        <button id="reset" class="primary">Reset robot</button>
+        <span class="hint">W/S drive, A/D turn (arrows too). Drag to orbit</span>
+      </div>
+      <div class="stage" id="stage" tabindex="0"><div class="tip" id="tip" hidden></div><div class="tip" id="status3d" hidden style="left:10px;bottom:10px"></div><div class="tip hud" id="hud"></div></div>
+    </div>
+    <canvas id="field" aria-label="Top view"></canvas>
+  </section>
+  <aside>
+    <div class="card">
+      <h2>Drive</h2>
+      <div class="grid" id="driveNow"></div>
+      <div class="bars" style="margin-top:8px">
+        <span>Left</span><div class="bar"><i id="lbar"></i></div><span id="lv"></span>
+        <span>Right</span><div class="bar"><i id="rbar"></i></div><span id="rv"></span>
+      </div>
+      <div class="note" id="statusNote" style="margin-top:6px"></div>
+      <details id="logBox"><summary>Simulator log</summary><pre class="log" id="log"></pre></details>
+    </div>
+    <div class="card">
+      <h2>Controller</h2>
+      <div class="controls">
+        <label>Keyboard drive <select id="keyMode"><option value="arcade">Arcade</option><option value="tank">Tank</option></select></label>
+      </div>
+      <div class="grid" id="padNow" style="margin-top:6px"></div>
+      <div class="pad" id="padButtons"></div>
+    </div>
+    <details class="card" open>
+      <summary><h2>Keys</h2></summary>
+      <div class="keys" id="keys"></div>
+      <div class="note" style="margin-top:6px">Gamepad (USB or Bluetooth): sticks as on the V5 controller, LB/LT = L1/L2, RB/RT = R1/R2, D-pad = arrows, face buttons by position (top X, right A, bottom B, left Y).</div>
+    </details>
+    <div class="card">
+      <h2>Odometry vs truth</h2>
+      <div class="grid" id="odom"></div>
+    </div>
+    <div class="card">
+      <h2>Lift, arm, pistons</h2>
+      <div class="grid" id="mech"></div>
+    </div>
+    <details class="card" open>
+      <summary><h2>Motors</h2></summary>
+      <table class="motors" id="motors"></table>
+    </details>
+    <details class="card" open>
+      <summary><h2>Sensors</h2></summary>
+      <div class="grid" id="sensors"></div>
+    </details>
+    <div class="card">
+      <h2>Latency</h2>
+      <div class="grid" id="latency"></div>
+    </div>
+    <details class="card" id="minimapCard" open hidden>
+      <summary><h2>Top view</h2></summary>
+    </details>
+  </aside>
+</main>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  if (!SIM) { $('app').innerHTML = '<div class="empty">Open this page from sim/serve.py: /drive</div>'; return; }
+  const fmt = (v, d = 1) => (v === undefined || v === null || !isFinite(v)) ? '–' : (Math.round(v * 10 ** d) / 10 ** d).toFixed(d);
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const themeFns = [];
+  const trail = [], beliefTrail = [];   // [x, y] of the truth and of what RW thinks, for the top view
+  let latest = null;
+
+  // The replay viewer's 3D view (module below) reads window.replay: no samples, the chase camera to start with
+  window.replay = {
+    S: [], css, points: [], ghost: null, camera: null,
+    keep: { cam: { mode: 'follow', offset: [0, -46, 26] } },
+    seek() {}, setPoint() {}, ghostAt() { return null; },
+    resize: drawMap,
+    onDraw() {}, onTheme: fn => themeFns.push(fn), onGhost() {},
+  };
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Controller: keyboard and gamepad -> the V5 controller (sticks -127..127, buttons as a bit mask in PROS order)
+  const BUTTONS = ['L1', 'L2', 'R1', 'R2', 'UP', 'DOWN', 'LEFT', 'RIGHT', 'X', 'B', 'Y', 'A'];
+  // What each button does in runDriver() (src/rw-user.cpp)
+  const DOES = {
+    L1: 'lift level up', L2: 'lift level down', R1: 'arm: front / back', R2: 'toggle piston (hold)',
+    UP: 'matchload, straight claw', DOWN: 'driver score', LEFT: 'toggle motor (hold)', RIGHT: 'loading position',
+    X: 'raw lift up (hold)', A: 'raw lift down (hold)', B: 'matchload, angled claw', Y: 'claw open / close',
+  };
+  const KEY_BUTTON = { KeyQ: 'L1', KeyZ: 'L2', KeyE: 'R1', KeyC: 'R2', KeyT: 'UP', KeyG: 'DOWN', KeyF: 'LEFT', KeyH: 'RIGHT',
+    KeyI: 'X', KeyL: 'A', KeyK: 'B', KeyJ: 'Y' };
+  const DRIVE_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
+  // Standard gamepad buttons -> V5, by position
+  const PAD_BUTTON = { 0: 'B', 1: 'A', 2: 'Y', 3: 'X', 4: 'L1', 5: 'R1', 6: 'L2', 7: 'R2', 12: 'UP', 13: 'DOWN', 14: 'LEFT', 15: 'RIGHT' };
+  const keys = new Set();
+  const keyMode = $('keyMode');
+  keyMode.value = localStorage.getItem('rwsim-drive-keys') || 'arcade';
+  keyMode.addEventListener('change', () => { localStorage.setItem('rwsim-drive-keys', keyMode.value); renderKeys(); });
+
+  function renderKeys() {
+    const tank = keyMode.value === 'tank';
+    const rows = tank
+      ? [['W / S', 'left stick Y', 'left side forward / back'], ['↑ / ↓', 'right stick X', 'right side forward / back (sent as split arcade)']]
+      : [['W / S  or  ↑ / ↓', 'left stick Y', 'drive forward / back'], ['A / D  or  ← / →', 'right stick X', 'turn left / right']];
+    rows.push(['Shift', '', 'half speed']);
+    const byButton = {};
+    for (const [code, b] of Object.entries(KEY_BUTTON)) byButton[b] = code.slice(3);
+    for (const b of BUTTONS) rows.push([byButton[b], b, DOES[b]]);
+    $('keys').innerHTML = rows.map(r => `<span><kbd data-k="${r[1]}">${r[0]}</kbd></span><span class="v5">${r[1]}</span><span>${r[2]}</span>`).join('');
+  }
+  renderKeys();
+
+  function typing(e) { return e.target.matches('input:not([type=checkbox]), select, textarea'); }
+  document.addEventListener('keydown', e => {
+    if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!KEY_BUTTON[e.code] && !DRIVE_KEYS.includes(e.code)) return;
+    e.preventDefault();
+    if (keys.has(e.code)) return;
+    keys.add(e.code);
+    sendInput();
+  });
+  document.addEventListener('keyup', e => {
+    if (!keys.delete(e.code)) return;
+    e.preventDefault();
+    sendInput();
+  });
+  function releaseAll() { if (keys.size) { keys.clear(); sendInput(); } }
+  window.addEventListener('blur', releaseAll);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+
+  let padName = '';
+  function readInput() {
+    const k = c => keys.has(c) ? 1 : 0;
+    const scale = (keys.has('ShiftLeft') || keys.has('ShiftRight')) ? 0.5 : 1;
+    let axes = [0, 0, 0, 0], buttons = 0;
+    if (keyMode.value === 'tank') {
+      const l = k('KeyW') - k('KeyS'), r = k('ArrowUp') - k('ArrowDown');
+      axes[1] = (l + r) / 2 * 127 * scale;
+      axes[2] = (l - r) / 2 * 127 * scale;
+    } else {
+      axes[1] = Math.max(-1, Math.min(1, k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown'))) * 127 * scale;
+      axes[2] = Math.max(-1, Math.min(1, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'))) * 127 * scale;
+    }
+    for (const code of keys) if (KEY_BUTTON[code]) buttons |= 1 << BUTTONS.indexOf(KEY_BUTTON[code]);
+    padName = '';
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const pad of pads) {
+      if (!pad || !pad.connected) continue;
+      padName = pad.id;
+      const dz = v => Math.abs(v) < 0.06 ? 0 : v;
+      const a = [dz(pad.axes[0] || 0), -dz(pad.axes[1] || 0), dz(pad.axes[2] || 0), -dz(pad.axes[3] || 0)];
+      for (let i = 0; i < 4; i++) axes[i] += a[i] * 127;
+      pad.buttons.forEach((b, i) => { if (PAD_BUTTON[i] && (b.pressed || b.value > 0.5)) buttons |= 1 << BUTTONS.indexOf(PAD_BUTTON[i]); });
+      break;
+    }
+    axes = axes.map(v => Math.round(Math.max(-127, Math.min(127, v))));
+    return { axes, buttons };
+  }
+
+  // The server drops a page's input that arrives after newer input from that page
+  const PAGE_ID = Math.random().toString(36).slice(2);
+  let seq = 0, sentJson = '', sentAt = 0;
+  const sentTimes = new Map();   // seq -> when it was sent (for the round trip)
+  let pendingMotion = null;      // input that should start the robot moving: { at, truth, volts }
+  const measured = { echo: [], volts: [], motion: [] };
+  function sendInput(heartbeat) {
+    const input = readInput(), json = JSON.stringify(input);
+    if (json === sentJson && !heartbeat) return;
+    const now = performance.now();
+    if (json !== sentJson) {
+      seq++;
+      sentTimes.set(seq, now);
+      const moving = input.axes[1] !== 0 || input.axes[2] !== 0;
+      const wasMoving = sentJson && (JSON.parse(sentJson).axes[1] !== 0 || JSON.parse(sentJson).axes[2] !== 0);
+      if (moving && !wasMoving && latest && speed.v < 1 && Math.abs(speed.w) < 5) pendingMotion = { at: now, seq, truth: latest.state.truth.slice(), volts: false };
+      showPad(input);
+    }
+    sentJson = json;
+    sentAt = now;
+    fetch('/api/drive/input', { method: 'POST', body: JSON.stringify({ page: PAGE_ID, seq, ...input }) }).catch(() => {});
+  }
+  function showPad(input) {
+    $('padNow').innerHTML =
+      `<span class="k">Left stick</span><span>x ${input.axes[0]}  y ${input.axes[1]}</span>` +
+      `<span class="k">Right stick</span><span>x ${input.axes[2]}  y ${input.axes[3]}</span>` +
+      `<span class="k">Gamepad</span><span>${padName ? padName.slice(0, 40) : 'none (press a button on it to connect)'}</span>`;
+    $('padButtons').innerHTML = BUTTONS.map((b, i) => `<kbd class="${input.buttons >> i & 1 ? 'on-key' : ''}">${b}</kbd>`).join('');
+    for (const el of document.querySelectorAll('#keys kbd')) {
+      const b = el.dataset.k;
+      el.classList.toggle('on-key', BUTTONS.includes(b) ? !!(input.buttons >> BUTTONS.indexOf(b) & 1)
+        : b === 'left stick Y' ? input.axes[1] !== 0 : b === 'right stick X' ? input.axes[2] !== 0 : false);
+    }
+  }
+  showPad(readInput());
+  // Gamepads are polled. While something's held, keep sending: the server lets go of the controller if the page goes
+  // quiet. Nothing held: nothing sent, so a second page left open doesn't take the controller away
+  const held = () => sentJson && sentJson !== JSON.stringify({ axes: [0, 0, 0, 0], buttons: 0 });
+  (function poll() { sendInput(held() && performance.now() - sentAt > 100); requestAnimationFrame(poll); })();
+  setInterval(() => { if (held() && performance.now() - sentAt > 150) sendInput(true); }, 100);
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // The stream
+  const speed = { v: 0, w: 0, bv: 0, bw: 0 };
+  let prev = null, rate = 0, lastMsgAt = 0;
+  function median(a) { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; }
+  function remember(list, v) { list.push(v); if (list.length > 20) list.shift(); }
+  function onState(m) {
+    const now = performance.now(), s = m.state;
+    if (window.replay.livePoses && s.poses) window.replay.livePoses(s.poses);
+    if (lastMsgAt) rate += ((1000 / Math.max(1, now - lastMsgAt)) - rate) * 0.05;
+    lastMsgAt = now;
+    // Speeds from the truth and from what RW thinks: forward along the heading (compass: clockwise from +y)
+    if (prev && m.t > prev.t) {
+      const dt = m.t - prev.t, k = Math.min(1, dt / 0.1);
+      const fwd = (a, b) => ((b[0] - a[0]) * Math.sin(b[2] * Math.PI / 180) + (b[1] - a[1]) * Math.cos(b[2] * Math.PI / 180)) / dt;
+      const turn = (a, b) => (((b[2] - a[2]) % 360 + 540) % 360 - 180) / dt;
+      speed.v += (fwd(prev.state.truth, s.truth) - speed.v) * k;
+      speed.w += (turn(prev.state.truth, s.truth) - speed.w) * k;
+      speed.bv += (fwd(prev.state.belief, s.belief) - speed.bv) * k;
+      speed.bw += (turn(prev.state.belief, s.belief) - speed.bw) * k;
+    }
+    if (!prev || m.t < prev.t) { trail.length = 0; beliefTrail.length = 0; }   // reset
+    prev = m;
+    latest = m;
+    // Latency: the page's input echoed back, then the drive's volts, then the robot moving
+    if (sentTimes.size) {
+      for (const [q, at] of sentTimes) if (q <= m.seq) { remember(measured.echo, now - at); sentTimes.delete(q); }
+    }
+    if (pendingMotion && m.seq >= pendingMotion.seq) {
+      if (!pendingMotion.volts && (s.volts[0] !== 0 || s.volts[1] !== 0)) { pendingMotion.volts = true; remember(measured.volts, now - pendingMotion.at); }
+      const p = pendingMotion.truth;
+      if (Math.hypot(s.truth[0] - p[0], s.truth[1] - p[1]) > 0.05 || Math.abs(s.truth[2] - p[2]) > 0.2) {
+        remember(measured.motion, now - pendingMotion.at);
+        pendingMotion = null;
+      }
+    }
+    const last = trail[trail.length - 1];
+    if (!last || Math.hypot(last[0] - s.truth[0], last[1] - s.truth[1]) > 0.3) {
+      trail.push([s.truth[0], s.truth[1]]);
+      beliefTrail.push([s.belief[0], s.belief[1]]);
+      if (trail.length > 4000) { trail.shift(); beliefTrail.shift(); }
+    }
+    if (!frameQueued) { frameQueued = true; requestAnimationFrame(render); }
+  }
+  let frameQueued = false;
+  function render() {
+    frameQueued = false;
+    const m = latest, s = m.state;
+    const rtf = $('rtfBadge');
+    rtf.hidden = false;
+    rtf.textContent = `real time ${fmt(m.rtf, 2)}×`;
+    rtf.className = 'live ' + (m.rtf < 0.95 ? 'warn' : 'on');
+    rtf.title = m.rtf < 0.95 ? 'The physics can\'t keep up with the wall clock: the simulated clock runs slower' : 'The simulated clock keeps pace with the wall clock';
+    $('hud').textContent = `${fmt(speed.v, 1)} in/s  ${fmt(speed.w, 0)}°/s  ·  ${fmt(m.rtf, 2)}× real time`;
+    $('driveNow').innerHTML =
+      `<span class="k">Clock</span><span>${fmt(m.t, 1)} s simulated, ${fmt(m.rtf, 2)}× real time${m.rtf < 0.95 ? ' <span class="warn">(physics slower than real time)</span>' : ''}</span>` +
+      `<span class="k">Speed</span><span class="big">${fmt(speed.v, 1)} in/s</span>` +
+      `<span class="k">Turning</span><span>${fmt(speed.w, 0)}°/s</span>` +
+      `<span class="k">RW thinks</span><span>${fmt(speed.bv, 1)} in/s, ${fmt(speed.bw, 0)}°/s</span>` +
+      `<span class="k">Wall</span><span class="${s.touch ? 'warn' : ''}">${s.touch ? 'touching' : 'clear'}</span>` +
+      `<span class="k">Stream</span><span>${fmt(rate, 0)} updates/s</span>`;
+    for (const [side, v] of [['l', s.volts[0]], ['r', s.volts[1]]]) {
+      const bar = $(side + 'bar'), f = Math.min(Math.abs(v) / 12, 1) * 50;
+      bar.style.left = (v >= 0 ? 50 : 50 - f) + '%';
+      bar.style.width = f + '%';
+      $(side + 'v').textContent = fmt(v, 1) + ' V';
+    }
+    const e = Math.hypot(s.belief[0] - s.truth[0], s.belief[1] - s.truth[1]);
+    const eh = ((s.belief[2] - s.truth[2]) % 360 + 540) % 360 - 180;
+    $('odom').innerHTML =
+      `<span class="k">Truth</span><span>x ${fmt(s.truth[0])}  y ${fmt(s.truth[1])}  h ${fmt(s.truth[2])}°</span>` +
+      `<span class="k">RW thinks</span><span>x ${fmt(s.belief[0])}  y ${fmt(s.belief[1])}  h ${fmt(s.belief[2])}°</span>` +
+      `<span class="k">Error</span><span class="${e > 2 ? 'warn' : ''}">${fmt(e, 2)} in, ${fmt(eh, 1)}°</span>` +
+      `<span class="k">x_pos, y_pos</span><span>${fmt(s.odom[0], 2)}, ${fmt(s.odom[1], 2)}  heading ${fmt(s.odom[2], 1)}°</span>`;
+    $('mech').innerHTML =
+      (s.lift >= 0 ? `<span class="k">Lift</span><span>${fmt(s.lift, 0)}° of motor above the bottom</span>` : '') +
+      (s.arm >= 0 ? `<span class="k">Arm</span><span>${fmt(s.arm, 1)}° from the front stop</span>` : '') +
+      `<span class="k">Pistons</span><span class="mono">${[...s.adi].map((b, i) => 'ABCDEFGH'[i] + (b === '1' ? '●' : '○')).join(' ')}</span>`;
+    $('motors').innerHTML = '<tr><th>Port</th><th></th><th>Volts</th><th>RPM</th><th>Deg</th><th>Amps</th></tr>' +
+      s.motors.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${fmt(r[2], 1)}</td><td>${fmt(r[3], 0)}</td><td>${fmt(r[4], 0)}</td><td>${fmt(r[5], 2)}</td></tr>`).join('');
+    $('sensors').innerHTML =
+      s.imu.map(r => `<span class="k">IMU ${r[0]}</span><span>${fmt(r[1], 1)}°, ${fmt(r[2], 0)}°/s</span>`).join('') +
+      s.rotation.map(r => `<span class="k">Rotation ${r[0]}</span><span>${fmt(r[1], 1)}°, ${fmt(r[2], 0)} rpm</span>`).join('') +
+      s.distance.map(r => `<span class="k">Distance ${r[0]}</span><span>${r[1] >= 9999 ? 'nothing' : fmt(r[1], 0) + ' mm'}</span>`).join('');
+    $('latency').innerHTML =
+      `<span class="k">Input echo</span><span>${fmt(median(measured.echo), 0)} ms round trip (page → simulator → page)</span>` +
+      `<span class="k">Input → volts</span><span>${fmt(median(measured.volts), 0)} ms (drive motors powered)</span>` +
+      `<span class="k">Input → motion</span><span>${fmt(median(measured.motion), 0)} ms (robot moved 0.05 in)</span>` +
+      `<span class="note" style="grid-column:1/-1">Medians of the last 20; motion is measured from a standstill.</span>`;
+    window.driveStats = { rtf: m.rtf, rate, t: m.t, speed: { ...speed }, echo: median(measured.echo), volts: median(measured.volts), motion: median(measured.motion), measured };
+    drawMap();
+  }
+
+  // Top view: the field, the robot where it really is (solid) and where RW thinks it is (dashed), their trails
+  function drawMap() {
+    const canvas = $('field'), w = canvas.clientWidth || 300, dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(w * dpr); canvas.style.height = w + 'px'; }
+    const ctx = canvas.getContext('2d'), half = SIM.half, k = canvas.width / (2 * half + 8), pad = 4 * k;
+    const px = (x, y) => [(x + half) * k + pad, (half - y) * k + pad];
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = css('--tile'); ctx.fillRect(pad, pad, 2 * half * k, 2 * half * k);
+    ctx.strokeStyle = css('--tile-line'); ctx.lineWidth = 1;
+    for (let i = 1; i < 6; i++) {
+      const g = -half + i * half / 3;
+      ctx.beginPath(); ctx.moveTo(...px(g, -half)); ctx.lineTo(...px(g, half)); ctx.moveTo(...px(-half, g)); ctx.lineTo(...px(half, g)); ctx.stroke();
+    }
+    ctx.strokeStyle = css('--wall'); ctx.lineWidth = 2 * dpr; ctx.strokeRect(pad, pad, 2 * half * k, 2 * half * k);
+    const line = (pts, color, dash) => {
+      if (pts.length < 2) return;
+      ctx.strokeStyle = color; ctx.lineWidth = 1.5 * dpr; ctx.setLineDash(dash.map(d => d * dpr));
+      ctx.beginPath(); ctx.moveTo(...px(...pts[0])); for (const p of pts) ctx.lineTo(...px(...p)); ctx.stroke(); ctx.setLineDash([]);
+    };
+    line(trail, css('--true'), []);
+    line(beliefTrail, css('--belief'), [5, 4]);
+    if (!latest) return;
+    const box = (p, color, fill, dash) => {
+      const [x, y] = px(p[0], p[1]), a = p[2] * Math.PI / 180, bw = (SIM.width || 14) * k, bl = (SIM.length || 14) * k;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.setLineDash(dash.map(d => d * dpr));
+      if (fill) { ctx.fillStyle = fill; ctx.fillRect(-bw / 2, -bl / 2, bw, bl); }
+      ctx.strokeStyle = color; ctx.lineWidth = 2 * dpr; ctx.strokeRect(-bw / 2, -bl / 2, bw, bl);
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -bl * 0.6); ctx.stroke(); ctx.restore();
+    };
+    box(latest.state.belief, css('--belief'), null, [5, 4]);
+    box(latest.state.truth, latest.state.touch ? css('--warn') : css('--true'), css('--robot'), []);
+  }
+  window.addEventListener('resize', drawMap);
+
+  // Status of the simulator (starting, running, failed); a new robot or field (code or settings changed) reloads
+  function onStatus(st) {
+    const badge = $('statusBadge');
+    badge.textContent = st.status === 'running' ? 'live' : st.status;
+    badge.className = 'live ' + (st.status === 'running' ? 'on' : st.status === 'failed' ? 'warn' : '');
+    $('statusNote').textContent = st.status === 'running' ? '' : st.message;
+    $('statusNote').className = 'note ' + (st.status === 'failed' ? 'err' : '');
+    $('log').textContent = st.log.join('\n');
+    if (st.status === 'failed') $('logBox').open = true;
+    if (st.status === 'running' && st.version !== LIVE_VERSION) location.reload();
+  }
+  const events = new EventSource('/api/drive/stream');
+  events.onmessage = e => onState(JSON.parse(e.data));
+  events.addEventListener('status', e => onStatus(JSON.parse(e.data)));
+  events.onerror = () => { $('statusBadge').textContent = 'disconnected'; $('statusBadge').className = 'live warn'; };
+
+  $('reset').addEventListener('click', e => {
+    e.currentTarget.blur();
+    trail.length = 0; beliefTrail.length = 0;
+    fetch('/api/drive/reset', { method: 'POST', body: '{}' });
+  });
+  // Clicks on buttons and the 3D view shouldn't keep focus where Space or arrows would act on them
+  document.addEventListener('click', e => { if (e.target.matches('button')) e.target.blur(); });
+  drawMap();
+})();
+</script>
+<!--VIEWER_3D-->
+</body>
+</html>

@@ -43,6 +43,13 @@ namespace rwsim {
   // Three-wire outputs (pistons): port 1-8 (A-H)
   void adiWrite(int32_t port, bool value);
 
+  // The master controller (sim/live.cpp): what the driver page holds, or centered sticks and no buttons.
+  // button: pros::controller_digital_e_t (L1 = 6 ... A = 17). New press / release: since that button was last asked
+  int32_t controllerAnalog(int32_t channel);
+  bool controllerDigital(int32_t button);
+  bool controllerNewPress(int32_t button);
+  bool controllerNewRelease(int32_t button);
+
   // Competition
   bool competitionEnabled();
   bool competitionAutonomous();

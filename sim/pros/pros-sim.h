@@ -507,14 +507,15 @@ typedef enum {
 } controller_digital_e_t;
 
 inline namespace v5 {
-// Nobody holds the controller in the simulator: the sticks are centered and no button is pressed
+// The master controller is the driver page's (live driving, sim/live.cpp); otherwise, and for the partner controller,
+// nobody holds it: the sticks are centered and no button is pressed
 class Controller {
  public:
-  explicit Controller(controller_id_e_t id) { (void)id; }
-  int32_t get_analog(controller_analog_e_t channel) { (void)channel; return 0; }
-  int32_t get_digital(controller_digital_e_t button) { (void)button; return 0; }
-  int32_t get_digital_new_press(controller_digital_e_t button) { (void)button; return 0; }
-  int32_t get_digital_new_release(controller_digital_e_t button) { (void)button; return 0; }
+  explicit Controller(controller_id_e_t id) : master_(id == E_CONTROLLER_MASTER) {}
+  int32_t get_analog(controller_analog_e_t channel) { return master_ ? rwsim::controllerAnalog(channel) : 0; }
+  int32_t get_digital(controller_digital_e_t button) { return master_ && rwsim::controllerDigital(button); }
+  int32_t get_digital_new_press(controller_digital_e_t button) { return master_ && rwsim::controllerNewPress(button); }
+  int32_t get_digital_new_release(controller_digital_e_t button) { return master_ && rwsim::controllerNewRelease(button); }
   template <class... Params>
   int32_t print(uint8_t line, uint8_t col, const char* fmt, Params... args) { (void)line; (void)col; (void)fmt; ((void)args, ...); return 1; }
   int32_t set_text(uint8_t line, uint8_t col, const char* str) { (void)line; (void)col; (void)str; return 1; }
@@ -525,6 +526,9 @@ class Controller {
   int32_t is_connected() { return 1; }
   int32_t get_battery_level() { return 100; }
   int32_t get_battery_capacity() { return 100; }
+
+ private:
+  bool master_;
 };
 }  // namespace v5
 

@@ -4,11 +4,15 @@ other settings, and it reruns by itself when you save code or sim/robot-body.txt
 
 Start it with:  sh sim/run-sim.sh --serve ["Auton Name"] [--port 8765] [--no-open] [run-sim options]
 (from the robot project; run-sim.sh starts this from the project's folder). API: see the docs at the end.
+
+Driving: http://localhost:8765/drive runs the robot's driver control live (run-sim.sh --live, sim/live.cpp) on the
+empty field and drives it from the browser (sim/drive.html, sharing viewer.html's 3D view).
 """
 import http.server
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -29,6 +33,17 @@ extra_args = []
 pending = None          # Files that changed (or [] for a manual run) when a run is wanted; None = nothing to do
 replays = {}            # run -> replay path
 paths = {}              # run -> (options, [[t, x, y, heading], ...])
+
+# Live driving: one simulator at a time (started by the driver page, stopped a while after the last page closes)
+DRIVE_PAGE = "sim/drive.html"
+VIEWER = "sim/viewer.html"
+DRIVE_IDLE_S = 30       # No driver page this long: stop the simulator
+DEADMAN_S = 0.6         # No input from the page this long: let go of the controller
+NO_INPUT = "0 0 0 0 0"
+drive_cv = threading.Condition()
+drive = {"proc": None, "gen": 0, "status": "off", "message": "", "log": [], "header": None, "version": 0,
+         "msg": None, "n": 0, "clients": 0, "idle_since": time.time(), "seq": 0, "pages": {}, "input": NO_INPUT,
+         "input_at": 0.0}
 
 
 def log(line):
@@ -192,8 +207,154 @@ def watcher():
             request_run(changed)
 
 
+def drive_log(line):
+    drive["log"].append(line.rstrip("\n"))
+    del drive["log"][:-200]
+
+
+def drive_start():
+    """Starts the live simulator unless it's running (or starting)."""
+    with drive_cv:
+        if drive["proc"] is not None or drive["status"] == "starting":
+            return
+        drive["gen"] += 1
+        drive.update(status="starting", message="Building and starting...", log=[], input=NO_INPUT)
+        drive_cv.notify_all()
+        gen = drive["gen"]
+    threading.Thread(target=drive_run, args=(gen,), daemon=True).start()
+
+
+def drive_stop(status="off", message=""):
+    with drive_cv:
+        proc = drive["proc"]
+        drive["gen"] += 1  # The old run's reader won't touch the state any more
+        drive.update(proc=None, status=status, message=message)
+        drive_cv.notify_all()
+    if proc:
+        proc.terminate()  # SIGTERM: run-sim.sh drops its build lock if it's still building
+
+
+def drive_run(gen):
+    args = ["sh", "sim/run-sim.sh", "--live", "--walls"]
+    with lock:
+        if options["start"]:
+            args += ["--start", str(options["start"])]
+        if options["seed"]:
+            args += ["--seed", str(options["seed"])]
+        if options["ideal"]:
+            args.append("--ideal")
+    args += extra_args
+    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    with drive_cv:
+        if drive["gen"] != gen:
+            proc.terminate()
+            return
+        drive["proc"] = proc
+        drive_log("$ " + " ".join(args))
+
+    def read_stderr():  # The build's errors, and the robot code's printing
+        for line in proc.stderr:
+            with drive_cv:
+                if drive["gen"] == gen:
+                    drive_log(line.decode(errors="replace"))
+    threading.Thread(target=read_stderr, daemon=True).start()
+
+    for line in proc.stdout:
+        if line.startswith(b"S "):
+            with drive_cv:
+                if drive["gen"] != gen:
+                    break
+                drive["msg"] = line[2:].rstrip(b"\n")
+                drive["n"] += 1
+                drive_cv.notify_all()
+        elif line.startswith(b"H "):
+            header = line[2:].rstrip(b"\n").replace(b"</", b"<\\/")
+            with drive_cv:
+                if drive["gen"] != gen:
+                    break
+                if header != drive["header"]:
+                    drive["header"] = header
+                    drive["version"] += 1
+                drive.update(status="running", message="")
+                drive_cv.notify_all()
+        else:
+            with drive_cv:
+                if drive["gen"] == gen:
+                    drive_log(line.decode(errors="replace"))
+    code = proc.wait()
+    with drive_cv:
+        if drive["gen"] != gen:
+            return
+        errors = [l for l in drive["log"] if "error" in l.lower()]
+        drive.update(proc=None, status="failed",
+                     message=(errors[0] if errors else drive["log"][-1] if drive["log"] else f"exit {code}").strip())
+        drive_cv.notify_all()
+
+
+def drive_input(page, seq, axes, buttons):
+    """A page's controller -> the simulator's stdin. A page's older input that arrives late is dropped."""
+    with drive_cv:
+        proc = drive["proc"]
+        if seq < drive["pages"].get(page, -1):
+            return
+        drive["pages"][page] = seq
+        drive.update(seq=seq, input=" ".join(str(int(max(-127, min(127, a)))) for a in axes) + f" {int(buttons)}",
+                     input_at=time.time())
+        line = f"C {seq} {drive['input']}\n".encode()
+    if proc:
+        try:
+            proc.stdin.write(line)
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+
+
+def drive_monitor():
+    while True:
+        time.sleep(0.1)
+        with drive_cv:
+            proc, quiet = drive["proc"], time.time() - drive["input_at"]
+            idle = drive["clients"] == 0 and time.time() - drive["idle_since"] > DRIVE_IDLE_S
+            held = drive["input"] != NO_INPUT
+        if proc and idle:
+            drive_stop()
+        elif proc and held and quiet > DEADMAN_S:
+            drive_input(None, drive["seq"], [0, 0, 0, 0], 0)
+
+
+def drive_status():
+    return {"status": drive["status"], "message": drive["message"], "version": drive["version"],
+            "log": drive["log"][-40:]}
+
+
+DRIVE_WAITING = """<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=1><title>RW Sim Drive</title>
+<body style="font:16px system-ui;margin:40px"><p>Starting the live simulator ({status})... this page reloads itself.</p>
+<p>{message}</p><pre style="font-size:12px">{log}</pre></body>"""
+
+
+def drive_page():
+    with drive_cv:
+        header, version = drive["header"], drive["version"]
+        status = drive_status()
+    if header is None:
+        esc = lambda s: s.replace("&", "&amp;").replace("<", "&lt;")
+        return DRIVE_WAITING.format(status=status["status"], message=esc(status["message"]),
+                                    log=esc("\n".join(status["log"][-20:]))).encode()
+    with open(VIEWER) as f:
+        viewer = f.read()
+    with open(DRIVE_PAGE) as f:
+        page = f.read()
+    style = re.search(r"<style>.*?</style>", viewer, re.S).group(0)
+    module = re.search(r'<script type="module">.*?</script>', viewer, re.S).group(0)
+    page = page.replace("<!--VIEWER_STYLE-->", style, 1).replace("<!--VIEWER_3D-->", module, 1)
+    page = page.replace("/*LIVE_VERSION*/0", str(version), 1)
+    before, after = page.encode().split(b"/*LIVE_SIM*/null", 1)
+    return before + header + after
+
+
 WAITING = b"""<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=2><title>RW Sim</title>
-<body style="font:16px system-ui;margin:40px">Building and running the first simulation... this page reloads itself.</body>"""
+<body style="font:16px system-ui;margin:40px">Building and running the first simulation... this page reloads itself.
+<p><a href="/drive">Drive the robot</a></p></body>"""
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -226,7 +387,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(200, WAITING, "text/html; charset=utf-8")
             with open(replay, "rb") as f:
                 page = f.read().replace(b"var SIM = ", b"window.SIM_RUN = %d; var SIM = " % n, 1)
+            page = page.replace(b"</header>", b'<a class="live" href="/drive" style="margin-left:auto">Drive the robot</a></header>', 1)
             return self.send(200, page, "text/html; charset=utf-8")
+        if url.path == "/drive":
+            drive_start()
+            return self.send(200, drive_page(), "text/html; charset=utf-8")
+        if url.path == "/api/drive/stream":
+            return self.drive_stream()
+        if url.path.startswith("/vendor/"):
+            name = os.path.basename(url.path)
+            try:
+                with open(os.path.join("sim/vendor", name), "rb") as f:
+                    return self.send(200, f.read(), "text/javascript; charset=utf-8")
+            except OSError:
+                return self.send(404, {"error": "not found"})
         if url.path == "/api/status":
             with lock:
                 status = dict(state, options=options, settings=read_settings())
@@ -241,11 +415,50 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, {"run": n, "options": opts, "samples": path})
         self.send(404, {"error": "not found"})
 
+    def drive_stream(self):
+        """Server-sent events: each update from the live simulator (data), and its status when that changes (status)."""
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        drive_start()
+        with drive_cv:
+            drive["clients"] += 1
+        seen_n, seen_status = -1, None
+        try:
+            while True:
+                with drive_cv:
+                    drive_cv.wait_for(lambda: drive["n"] != seen_n or json.dumps(drive_status()) != seen_status, timeout=2)
+                    n, msg, status = drive["n"], drive["msg"], json.dumps(drive_status())
+                out = b""
+                if status != seen_status:
+                    out += b"event: status\ndata: " + status.encode() + b"\n\n"
+                    seen_status = status
+                if n != seen_n and msg:
+                    out += b"data: " + msg + b"\n\n"
+                seen_n = n
+                self.wfile.write(out or b": ping\n\n")
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            with drive_cv:
+                drive["clients"] -= 1
+                drive["idle_since"] = time.time()
+
     def do_POST(self):
         url = urllib.parse.urlparse(self.path)
         data = self.body()
         if data is None:
             return self.send(400, {"error": "body isn't JSON"})
+        if url.path == "/api/drive/input":
+            drive_input(str(data.get("page", "")), int(data.get("seq", 0)), list(data.get("axes", [0, 0, 0, 0]))[:4],
+                        int(data.get("buttons", 0)))
+            return self.send(200, {"ok": True})
+        if url.path == "/api/drive/reset":
+            drive_stop()
+            drive_start()
+            return self.send(202, {"ok": True})
         if url.path == "/api/run":
             unknown = [k for k in data if k not in options]
             if unknown:
@@ -295,16 +508,20 @@ def main():
         sys.exit("The simulator didn't build - fix the errors above")
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=watcher, daemon=True).start()
+    threading.Thread(target=drive_monitor, daemon=True).start()
     request_run([])
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     url = f"http://localhost:{port}/"
     print(f"Live replay at {url}  (Ctrl-C to stop). Reruns when you save code or {SETTINGS}.", flush=True)
+    print(f"Drive the robot at {url}drive", flush=True)
     if open_browser:
         webbrowser.open(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        drive_stop()
 
 
 if __name__ == "__main__":

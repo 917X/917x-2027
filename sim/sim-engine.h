@@ -64,4 +64,10 @@ namespace rwsim {
   void setCompetition(bool enabled, bool autonomous);
   void startRecording(const std::string& name, const std::string& viewer_path, const std::string& output_path);
   [[noreturn]] void finishRun(const std::string& reason);
+
+  // Live driving (sim/live.cpp): after_step runs after every physics step from now on, and the run keeps no replay
+  // and has no time limit
+  void goLive(void (*after_step)());
+  std::string liveHeader();  // The replay's SIM without samples or frames: the field, the robot, the 3D world
+  std::string liveState();   // What the robot and its devices are doing now (JSON)
 }

@@ -97,14 +97,14 @@ elif [ -f project.pros ]; then
   done
   SOURCES=$(find src -name '*.cpp' ! -path 'src/rw/*' | sort)
   "$CXX" -std=gnu++20 -O2 -w $CXXFLAGS $JOLT_FLAGS -DRW_SIM_PROS -I sim/build/include -I sim/build/include/rw -I sim/build/pros -I sim/pros -I sim \
-    $SOURCES src/rw/*.cpp sim/sim-engine.cpp sim/physics3d.cpp sim/sim-main.cpp "$JOLT_BUILD/libJolt.a" -o sim/build/rw-sim.new -pthread
+    $SOURCES src/rw/*.cpp sim/sim-engine.cpp sim/physics3d.cpp sim/sim-main.cpp sim/live.cpp "$JOLT_BUILD/libJolt.a" -o sim/build/rw-sim.new -pthread
 else
   # Everything the robot runs, except src/vexcode/main.cpp (the simulator has its own main)
   SOURCES=""
   for file in src/*.cpp src/vexcode/*.cpp custom/src/*.cpp; do
     [ "$file" = "src/vexcode/main.cpp" ] || SOURCES="$SOURCES $file"
   done
-  "$CXX" -std=c++17 -O2 -w $CXXFLAGS $JOLT_FLAGS -I include -I sim/vex -I sim $SOURCES sim/sim-engine.cpp sim/physics3d.cpp sim/sim-main.cpp \
+  "$CXX" -std=c++17 -O2 -w $CXXFLAGS $JOLT_FLAGS -I include -I sim/vex -I sim $SOURCES sim/sim-engine.cpp sim/physics3d.cpp sim/sim-main.cpp sim/live.cpp \
     "$JOLT_BUILD/libJolt.a" -o sim/build/rw-sim.new -pthread
 fi
 # Renamed into place, not written over: a simulator already running from the old one keeps it
