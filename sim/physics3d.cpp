@@ -680,10 +680,11 @@ const double TOGGLE_MASS_KG = 0.37;    // ESTIMATE: the CAD's extrusion (316 cm3
 // Its axle's hubs sit in the bottom of a slot up each bracket: they can rise 0.48 in, the slot leaning 12 degrees out
 // of the field (the CAD's brackets)
 const double TOGGLE_SLOT_IN = 0.48, TOGGLE_SLOT_LEAN_DEG = 12;
-const double TOGGLE_AXLE_NM = 0.003;   // ESTIMATE: its hubs dragging on the axle (0.3 x its weight on a 2.5 mm pin)
-// ESTIMATE: friction of its plastic, and of the brackets' sheet metal (Jolt takes the geometric mean of the two: plastic
-// on steel 0.27; plastic on the robot's parts, 0.4, 0.35)
-const double TOGGLE_FRICTION = 0.3, TOGGLE_BRACKET_FRICTION = 0.25;
+// ESTIMATE: friction of its plastic (Jolt takes the geometric mean of two bodies': on the robot's parts, 0.35). Its hubs
+// turn free on the axle and its corners slide free on the brackets' ramps (the user's choice): turned past its corner it
+// always falls onto the next face. Its axle can't move across the slot, so rolling over a corner its corner slides down
+// the ramp; plastic on steel (0.27), or 0.003 N m of drag at its hubs, held it part way over, up to 15 degrees past
+const double TOGGLE_FRICTION = 0.3, TOGGLE_BRACKET_FRICTION = 0;
 const double TOGGLE_SEATED_DEG = 3, TOGGLE_SEATED_IN = 0.03, TOGGLE_STILL_RAD_S = 0.5;  // Seated, at rest: this close
 const char* TOGGLE_CAP = "#25282e";    // Its end caps and axle heads (the manual's pictures: black)
 
@@ -810,12 +811,30 @@ void addToggle(const std::string& name, const std::vector<Part>& parts, double x
   t.mount = addThing("toggle " + wall + " brackets", K_TOGGLE, ramps.Create().Get(), x, y, z, rot, false, 0,
                      TOGGLE_BRACKET_FRICTION, bracket_parts);
   t.mount0 = w->physics.GetBodyInterface().GetPosition(w->things[t.mount].id);
-  std::vector<Vec3> hull_points;
-  for (size_t i = 0; i + 2 < prism->mesh->positions.size(); i += 3)
-    hull_points.push_back(Vec3(prism->mesh->positions[i], prism->mesh->positions[i + 1], prism->mesh->positions[i + 2]) - axle);
+  // Its shape: the extrusion's faces, and a round cylinder at each corner (the CAD's corners: round, 0.5 in radius).
+  // The CAD's mesh cuts each corner into 5 degree flats: resting on one of them, it stayed part way over its corner
+  float corner = 0;
+  for (size_t i = 0; i + 2 < prism->mesh->positions.size(); i += 3) {
+    Vec3 v = Vec3(prism->mesh->positions[i], prism->mesh->positions[i + 1], prism->mesh->positions[i + 2]) - axle;
+    corner = std::max(corner, (v - along * v.Dot(along)).Length());
+  }
+  // A triangle's corners are twice as far from its middle as its faces: rounded by r, (corner - r) * 2 = inradius - r
+  float round_r = 2 * inradius - corner, round_at = 2 * (corner - inradius);
+  float lo = prism->lo[L] - axle[L], hi = prism->hi[L] - axle[L];
+  StaticCompoundShapeSettings rounded;
+  Array<Vec3> core;  // Where its faces meet its corners' rounds, at both ends
+  for (int f = 0; f < 3; f++) {
+    Vec3 middle = -t.faces[f] * round_at;  // The round across from face f
+    rounded.AddShape((middle + along * (lo + hi) / 2) * float(IN), Quat::sFromTo(Vec3::sAxisY(), along),
+                     new CylinderShape((hi - lo) / 2 * float(IN), round_r * float(IN), 0.0005f));
+    for (int g = 0; g < 3; g++)
+      if (g != f)
+        for (float end : {lo, hi}) core.push_back((middle + t.faces[g] * round_r + along * end) * float(IN));
+  }
+  rounded.AddShape(Vec3::sZero(), Quat::sIdentity(), ConvexHullShapeSettings(core.data(), (int)core.size(), 0.0005f).Create().Get());
   Vec3 at_axle = Vec3(float(x), float(y), float(z)) + rot * axle;
-  t.body = addThing("toggle " + wall, K_TOGGLE, hullOf(std::vector<std::vector<Vec3>>{hull_points}), at_axle.GetX(),
-                    at_axle.GetY(), at_axle.GetZ(), rot, true, TOGGLE_MASS_KG, TOGGLE_FRICTION, drawn);
+  t.body = addThing("toggle " + wall, K_TOGGLE, rounded.Create().Get(), at_axle.GetX(), at_axle.GetY(), at_axle.GetZ(), rot,
+                    true, TOGGLE_MASS_KG, TOGGLE_FRICTION, drawn);
   {
     // Awake always: held still by a robot long enough it slept, and stayed up on its corner once the robot left
     BodyLockWrite lock(w->physics.GetBodyLockInterface(), w->things[t.body].id);
@@ -851,7 +870,6 @@ void setupToggles() {
     s.MakeFreeAxis(SixDOFConstraintSettings::EAxis::RotationX);
     s.MakeFixedAxis(SixDOFConstraintSettings::EAxis::RotationY);
     s.MakeFixedAxis(SixDOFConstraintSettings::EAxis::RotationZ);
-    s.mMaxFriction[SixDOFConstraintSettings::EAxis::RotationX] = float(TOGGLE_AXLE_NM);
     t.joint = static_cast<SixDOFConstraint*>(bi.CreateConstraint(&s, w->things[t.mount].id, w->things[t.body].id));
     w->physics.AddConstraint(t.joint);
   }
