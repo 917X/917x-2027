@@ -12,6 +12,7 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/GroupFilterTable.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
@@ -32,6 +33,7 @@
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -44,7 +46,6 @@
 
 namespace rwsim {
 namespace p3 {
-bool tryGrip();
 namespace {
 
 using namespace JPH;
@@ -59,18 +60,39 @@ const double G = 9.81;
 // A pin: two halves meeting at a hexagonal collar. Bottom 2.35 across, collar 3.16 (2.93 up), tip 1.40 (6.50 up)
 const double PIN_H = 6.50, PIN_BOTTOM_R = 1.175, PIN_COLLAR_Z = 2.93, PIN_COLLAR_TOP = 3.13, PIN_COLLAR_R = 1.58,
              PIN_TIP_R = 0.70, PIN_STRAIGHT = 0.64;
-const double PIN_MASS_KG = 0.06;  // GUESS
 // A cup: an hourglass shell, open both ends: 3.16 across at the ends, 2.32 at the waist, 6.48 tall
 const double CUP_H = 6.48, CUP_END_R = 1.58, CUP_WAIST_R = 1.16, CUP_WAIST_Z = 3.24, CUP_WALL = 0.07;
-const double CUP_MASS_KG = 0.05;  // GUESS
+// Weights: the game manual gives none. Team 2822 weighed three of each (1 g scale): pins 72-74 g, cups 76-79 g
+// (spartandesignrobotics.org/payload-design, section 1). The field CAD's volumes agree: a pin's 67.8 cm3 at ABS's
+// 1.05 g/cm3 is 71 g, a cup's 63.5 cm3 at polycarbonate's 1.20 is 76 g
+const double PIN_MASS_KG = 0.073, CUP_MASS_KG = 0.078;
+// Friction. Jolt has one coefficient for sticking and sliding: these are the static ones, which decide whether a
+// stack or a gripped piece holds
+//   plastic on plastic: pins (ABS-like) and cups (polycarbonate) on each other, the goals, the loaders' chutes, the
+//     perimeter's polycarbonate panels, the claw's polycarbonate jaws - 0.50 (ficientdesign.com/friction-coefficient-
+//     lookup: ABS on ABS 0.50, PC on PC 0.50, dry)
+//   on the tiles (EVA foam) - 0.63 (MatWeb's EVA, extrusion grade, as quoted in Biomch-L's "Summary of foam
+//     coefficient of friction")
+//   on the robot's aluminium and steel - 0.35 (ficientdesign: ABS on steel 0.30 static / 0.35 kinetic, PC on steel
+//     0.38 / 0.31)
+// Restitution: on the tiles 0.3 (NIST, "Combining viscoelastic properties and architecture to control the dynamic
+// response of soft materials": impacts on closed-cell foams, vinyl nitrile about 0.3, polyethylene foams over 0.4);
+// plastic on plastic 0.6 (Lat. Am. Appl. Res. 49:143: granules on a polycarbonate plate 0.60-0.72; the low end, as a
+// thin-walled hollow piece flexes)
+const double MU_PLASTIC = 0.5, MU_TILE = 0.63, MU_METAL = 0.35, E_TILE = 0.3, E_PLASTIC = 0.6;
 // Goals: octagonal, 5.61 across at the base, 3.49 at the top; the top 3.25 tapers. Alliance goals are just the taper,
 // neutral ones stand on a 2.52 base, the center one on 5.52. A 2.37-across opening at the top, GUESS 3.0 deep
 const double GOAL_BASE_A = 2.805, GOAL_TOP_A = 1.745, GOAL_TAPER = 3.25, GOAL_HOLE_R = 1.19, GOAL_HOLE_DEPTH = 3.0;
-// Nesting (the field CAD's pin-in-cup stacks): a pin's half sinks into a cup's half, collar at the rim - the pin's
-// middle PIN_OVER_CUP over the cup's, and a cup sat on a pin the same.  A pin in a goal sits with its collar on the rim
-const double CUP_HALF = 3.24, PIN_OVER_CUP = 3.346, PIN_IN_GOAL = 0.1;
-// A piece let go this close over where it nests slides in (the pieces' tapered ends lead it in)
-const double SEAT_SIDEWAYS = 0.75, SEAT_BELOW = 0.6, SEAT_ABOVE = 4.5;
+// Nesting: a pin's half in a cup's half, its end on the lip in the cup's waist - the pin's middle NEST_IN over the
+// cup's (the collision shapes below settle at 3.32-3.35; the field CAD's own stacks put it at 3.35), and a cup on a pin
+// the same. Nested (SC2) for scoring: this close (along, across) and this upright
+const double CUP_HALF = 3.24, NEST_IN = 3.34, NESTED_ALONG = 0.4, NESTED_ACROSS = 0.5, NESTED_TILT_DEG = 20;
+// The claw's jaw cylinder (V5 Pneumatics, vexrobotics.com/276-8750: 10 mm bore, 54 N at 100 psi; the CAD's rod is
+// 4 mm): pushing the jaws' back ends apart opens them at 54 N, pulling them together shuts them at 45 N (the rod's
+// side, 100 psi). It's pinned 13 mm off each jaw's pivot (the CAD), so each jaw turns with 0.59 N m shutting, 0.71
+// opening, at 100 psi. It shuts them until they meet (buildRobot; JAW_SHUT_DEG, robot-parts.txt's "jaw" lines for the
+// viewer, if that can't be found), turning JAW_SHUT_DEG in JAW_CLOSE_S at 100 psi (ESTIMATE)
+const double JAW_PULL_N = 45.5, JAW_PUSH_N = 54.1, JAW_LEVER_M = 0.0131, JAW_SHUT_DEG = 15, JAW_CLOSE_S = 0.12;
 // Loader: a chute 4.02 x 3.74 outside, 3.39 inside, 22.97 tall, open toward the field for the bottom 11.85
 const double LOADER_W = 4.02, LOADER_D = 3.74, LOADER_IN = 3.39, LOADER_H = 22.97, LOADER_OPENING = 11.85;
 const double WALL_H = 11.54, WALL_T = 2.0;
@@ -171,14 +193,14 @@ struct Thing {
 
 struct Mesh { std::vector<float> positions; std::vector<uint32_t> indices; };
 
-// A loader keeps one pin standing in the bottom of its chute, held there until the claw takes it; then the drive team
-// drops in the next one. facing: the heading its open side faces
+// A loader has one match load standing in the bottom of its chute, between its walls; once the claw's taken it out,
+// the drive team drops in the next one. facing: the heading its open side faces
 struct Loader {
   double x, y, facing;
   int team;
   int body;              // things index of the loader
   int ready = -1;        // things index of the pin waiting in it, -1 = taken
-  Ref<FixedConstraint> hold;
+  int ready_cup = -1;    // ...and the cup it's standing in (a combo), -1 = a bare pin
   double spot_z = 0;     // Where that pin's bottom stands
   double taken_at = -1e9;
   double wait = 0.3;     // How long after one's taken the drive team drops in the next
@@ -205,6 +227,7 @@ struct GoalInfo {
   double x, y, top;
   int body = -1;           // things index of the goal
   std::vector<int> stack;  // Placed pieces, from the bottom
+  size_t at_start = 0;     // How many the field started with
 };
 
 struct World {
@@ -229,14 +252,16 @@ struct World {
   std::vector<std::pair<double, std::string>> events;
   std::vector<std::string> frames;
   RefConst<Shape> pin_shape, cup_shape;
+  bool piece_mass = false;              // pin_mass and cup_mass are the CAD's (else the shapes' own, solid)
+  MassProperties pin_mass, cup_mass;
+  double pin_in_goal = 3.0;             // A pin nested in a goal: its middle this far over the goal's top (the CAD's)
+  double next_stack_check = 0;
   // Robot
   BodyModel body;
   int chassis = -1, carriage = -1, arm = -1, claw = -1, mid = -1, toggler = -1;
   Ref<SliderConstraint> lift_joint, mid_joint;  // mid_joint: a cascade's middle stage on the chassis (lift_joint on it)
   Ref<HingeConstraint> arm_joint, claw_joint, toggler_joint;
   double toggler_turned = 0, toggler_last = 0;  // The toggler's hinge: turned since the start (rad, about the robot's x)
-  Ref<FixedConstraint> grip;
-  int held = -1;  // things index of the held pin
   // Hinge angles only go -180..180 and the arm swings further, so its joints count from the middle of its swing
   double arm_mid_deg = 0, claw_tilt = 0;
   double claw_tilt_sign = 1;  // Its jaws turning down (claw.tilt_*_deg +) is this way round the arm's axis
@@ -252,14 +277,15 @@ struct World {
   double now = 0, next_loader_check = 0;
   int counts[2] = {0, 0};    // Pins and cups made so far, for their names
   std::vector<Part> cup_parts;          // A CAD cup's drawing, for making more (match loads)
-  std::map<int, int> nested;            // pin -> the cup its bottom's nested in (a pin-and-cup combo)
-  std::set<std::pair<int, int>> joined; // Welded pairs (combos, stacks): they don't push on each other
-  std::vector<Ref<Constraint>> welds;
-  int held_cup = -1;                    // The cup on the held pin
   int match_loads = 7;                  // Skills match loads (RSC4): pin-and-cup combos the loaders hand out
-  double closing_until = 0;  // The jaws are shutting until then (0: not shutting)
-  // The jaws are open. The claw's collision is the CAD's jaws, shut: 2.8 in apart, under a pin's 3.16 in collar. Open
-  // they're wide of a pin or cup, so open jaws don't touch them
+  // The claw's jaws: each its own body on a hinge at its back on the claw, shut by the jaw cylinder's pull (a hinge
+  // motor as strong as it), opened by its push. jaw_shut: each hinge's angle shut all the way (the cylinder's stroke)
+  int jaw[2] = {-1, -1};
+  Ref<HingeConstraint> jaw_joint[2];
+  double jaw_shut[2] = {0, 0};
+  double jaw_psi = 100;      // The air behind the jaw cylinder
+  double report_grip_at = -1;  // When the jaws will have shut: say then what they're holding
+  int preload = -1;            // things index of the preload, while the robot's being set up
   bool claw_open = false;
   double time_offset = 0;    // The physics clock at the replay's 0
   double wall_shift[4] = {0, 0, 0, 0};  // Each wall out from where it should be (+y, +x, -y, -x walls), inches
@@ -314,24 +340,11 @@ int thingOf(const BodyID& id) {
 class Contacts final : public ContactListener {
  public:
   ValidateResult OnContactValidate(const Body& a, const Body& b, RVec3Arg, const CollideShapeResult&) override {
-    // A held pin rides in the claw - it doesn't push against the robot holding it. (Welded to the claw and pushing on
-    // the chassis, it made forces inside the robot from nothing: one spun the robot at 800 deg/s and tipped it over)
     int ta = thingOf(a.GetID()), tb = thingOf(b.GetID());
     // The toggler's flaps are thin plastic: swept against the wall's top edge they bend over it instead of jamming
     if (w->toggler >= 0 && ta >= 0 && tb >= 0 && (ta == w->toggler || tb == w->toggler) &&
         w->things[ta == w->toggler ? tb : ta].kind == K_WALL)
       return ValidateResult::RejectContact;
-    for (int carried : {w->held, w->held_cup}) {
-      if (carried < 0) continue;
-      int other = ta == carried ? tb : (tb == carried ? ta : -2);
-      if (other >= 0 && robotKind(w->things[other].kind)) return ValidateResult::RejectContact;
-    }
-    // Nested pieces (a combo, a stack) sit inside each other
-    if (w->joined.count({std::min(ta, tb), std::max(ta, tb)})) return ValidateResult::RejectContact;
-    if (w->claw_open && (ta == w->claw || tb == w->claw) && ta >= 0 && tb >= 0) {
-      Kind k = w->things[ta == w->claw ? tb : ta].kind;
-      if (k == K_PIN || k == K_CUP) return ValidateResult::RejectContact;
-    }
     return ValidateResult::AcceptAllContactsForThisBodyPair;
   }
   void OnContactAdded(const Body& a, const Body& b, const ContactManifold& m, ContactSettings& s) override { adjust(a, b, m, s); }
@@ -362,23 +375,27 @@ class Contacts final : public ContactListener {
     if ((ka == K_TOGGLE && robotKind(kb)) || (kb == K_TOGGLE && robotKind(ka)))
       for (ToggleInfo& t : w->toggles)
         if (t.body == ta || t.body == tb) t.touched = true;
-    // A pin or cup barely moves the robot (50-60 g against 5.7 kg). The robot's parts are boxes around the CAD's
-    // parts, with pockets between them: a cup wedged in one would otherwise get squeezed and fling the robot
+    // A pin or cup on what it touches (the sources at MU_PLASTIC): the tiles, the robot's metal, plastic everywhere else
+    // (the other pieces, goals, loaders, the perimeter's panels, the claw's jaws)
     bool small_a = ka == K_PIN || ka == K_CUP, small_b = kb == K_PIN || kb == K_CUP;
+    if (small_a || small_b) {
+      Kind other = small_a ? kb : ka;
+      int other_t = small_a ? tb : ta;
+      bool jaw = other_t == w->jaw[0] || other_t == w->jaw[1] || other_t == w->claw;
+      s.mCombinedFriction = float(other == K_FLOOR ? MU_TILE : robotKind(other) && !jaw ? MU_METAL : MU_PLASTIC);
+      s.mCombinedRestitution = float(other == K_FLOOR ? E_TILE : E_PLASTIC);
+      if (small_a && small_b) {
+        // No two pieces quite the same (realism: piece_friction): each pair at the mean of their own spread
+        s.mCombinedFriction = float(MU_PLASTIC * (a.GetFriction() + b.GetFriction()) / 2);
+      } else {
+        s.mCombinedFriction *= (small_a ? a : b).GetFriction();
+      }
+    }
+    // Solver help, not physics: a pin or cup (73-78 g) against the robot's parts (up to 2 kg) squeezed between them
+    // jitters at that mass ratio and can fling the robot - the robot's side of the contact counts 10 times heavier (a
+    // piece barely moves the robot either way)
     if (robotKind(ka) && small_b) s.mInvMassScale1 = s.mInvInertiaScale1 = 0.1f;
     if (robotKind(kb) && small_a) s.mInvMassScale2 = s.mInvInertiaScale2 = 0.1f;
-    // A match load waiting in a loader is fixed to it until the claw takes it: in contacts it's as immovable as the
-    // loader. (As a 50 g piece, the robot driving into it fought its fixed constraint and the robot was flung)
-    if (inLoader(ta)) s.mInvMassScale1 = s.mInvInertiaScale1 = 0;
-    if (inLoader(tb)) s.mInvMassScale2 = s.mInvInertiaScale2 = 0;
-  }
-  static bool inLoader(int t) {
-    for (const Loader& l : w->loaders) {
-      if (l.ready < 0) continue;
-      auto cup = w->nested.find(l.ready);
-      if (t == l.ready || (cup != w->nested.end() && cup->second == t)) return true;
-    }
-    return false;
   }
 };
 Contacts contacts;
@@ -550,25 +567,32 @@ RefConst<Shape> box(double hx, double hy, double hz) {
 // ============================================================================
 int addThing(const std::string& name, Kind kind, RefConst<Shape> shape, double x, double y, double z, Quat rot,
              bool dynamic, double mass_kg, double friction, std::vector<Part> parts, ObjectLayer layer = L_OBJECT) {
-  if (dynamic && (kind == K_PIN || kind == K_CUP)) {
-    // No two pieces quite the same
+  bool piece = kind == K_PIN || kind == K_CUP;
+  if (dynamic && piece) {
+    // No two pieces quite the same. A piece's own friction is that spread (1 = as the sources have it; Contacts)
     const RealismModel& r = w->options.realism;
     mass_kg *= 1 + w->piece_rng.gauss(r.error(r.piece_mass), 0.5);
-    friction *= 1 + w->piece_rng.gauss(r.error(r.piece_friction), 0.5);
+    friction = 1 + w->piece_rng.gauss(r.error(r.piece_friction), 0.5);
   }
   BodyCreationSettings s(shape, at(x, y, z), rot, dynamic ? EMotionType::Dynamic : EMotionType::Static,
                          dynamic ? layer : (layer == L_OBJECT ? ObjectLayer(L_STATIC) : layer));
   s.mFriction = float(friction);
   s.mRestitution = 0.05f;
   if (dynamic) {
-    s.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
-    s.mMassPropertiesOverride.mMass = float(mass_kg);
+    if (piece && w->piece_mass) {
+      // As the CAD's material is spread (pieceMass), at this one's weight
+      s.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
+      s.mMassPropertiesOverride = kind == K_PIN ? w->pin_mass : w->cup_mass;
+      s.mMassPropertiesOverride.ScaleToMass(float(mass_kg));
+    } else {
+      s.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+      s.mMassPropertiesOverride.mMass = float(mass_kg);
+    }
     s.mMotionQuality = EMotionQuality::LinearCast;
     s.mLinearDamping = 0.05f;
     s.mAngularDamping = 0.1f;
     // Faster than anything on the field really goes (a knocked piece, the robot at full speed and turning): a body the
     // solver kicks harder than this is clipped back (Jolt's own limits are 500 m/s, 47 rad/s)
-    bool piece = kind == K_PIN || kind == K_CUP;
     s.mMaxLinearVelocity = piece ? 5.0f : 3.0f;
     s.mMaxAngularVelocity = piece ? 60.0f : kind == K_WHEEL ? 400.0f : 15.0f;  // Wheels spin (a 2 in one at 6 ft/s: 72 rad/s)
   }
@@ -598,10 +622,10 @@ int addPin(double x, double y, double z, Quat rot, const char* lower, const char
     // (x, y, z) is where the pin's bottom goes, rot turns its axis from straight up
     Quat r = rot * Quat::sFromTo(w->pin_axis, Vec3::sAxisZ());
     Vec3 origin = Vec3(float(x), float(y), float(z)) - r * w->pin_bottom;
-    return addThing(name, K_PIN, w->pin_shape, origin.GetX(), origin.GetY(), origin.GetZ(), r, true, PIN_MASS_KG, 0.6,
+    return addThing(name, K_PIN, w->pin_shape, origin.GetX(), origin.GetY(), origin.GetZ(), r, true, PIN_MASS_KG, 1,
                     {{w->pin_meshes[0], lower, 1}, {w->pin_meshes[1], upper, 1}});
   }
-  return addThing(name, K_PIN, w->pin_shape, x, y, z, rot, true, PIN_MASS_KG, 0.6,
+  return addThing(name, K_PIN, w->pin_shape, x, y, z, rot, true, PIN_MASS_KG, 1,
                   {{"pin_lower", lower, 1}, {"pin_upper", upper, 1}});
 }
 
@@ -611,24 +635,7 @@ int addCup(double x, double y, double z, Quat rot) {
   std::snprintf(name, sizeof(name), "cup %d", ++w->counts[1]);
   std::vector<Part> parts = w->cup_parts;
   if (parts.empty()) parts = {{"cup_lower", "#e8eef2", 0.45}, {"cup_upper", "#2b2f36", 1}};
-  return addThing(name, K_CUP, w->cup_shape, x, y, z, rot, true, CUP_MASS_KG, 0.5, parts);
-}
-
-// A weld between a light piece (a 50 g pin or cup) and something much heavier (the claw, a goal) at the solver's
-// default steps is soft: a hard turn bent a gripped combo 13 deg in the jaws, and it stayed bent.  These iterate more
-const unsigned WELD_VELOCITY_STEPS = 40, WELD_POSITION_STEPS = 20;
-
-// Welds a and b together for good (a combo, a stack); they stop pushing on each other
-void join(int a, int b) {
-  FixedConstraintSettings s;
-  s.mAutoDetectPoint = true;
-  s.mSpace = EConstraintSpace::WorldSpace;
-  s.mNumVelocityStepsOverride = WELD_VELOCITY_STEPS;
-  s.mNumPositionStepsOverride = WELD_POSITION_STEPS;
-  Ref<Constraint> c = w->physics.GetBodyInterface().CreateConstraint(&s, w->things[a].id, w->things[b].id);
-  w->physics.AddConstraint(c);
-  w->welds.push_back(c);
-  w->joined.insert({std::min(a, b), std::max(a, b)});
+  return addThing(name, K_CUP, w->cup_shape, x, y, z, rot, true, CUP_MASS_KG, 1, parts);
 }
 
 // The official drawing's coordinates, centered on the field (audience view) -> the code's field frame
@@ -641,35 +648,225 @@ void fromCentered(double cx, double cy, double& x, double& y) {
 void fromDrawing(double X, double Y, double& x, double& y) { fromCentered(X - 70.2, Y - 70.2, x, y); }
 double headingFromDrawing(double drawing_heading_deg) { return (drawing_heading_deg + w->options.field_turn_deg) * PI / 180; }
 
-// A shell's wall (a cup), as convex chunks: the mesh's points sorted into sectors around its long axis and bands
-// along it, one hull per cell - so things can go inside it
-RefConst<Shape> shellShape(const std::vector<const Mesh*>& parts) {
-  std::vector<Vec3> points;
-  for (const Mesh* m : parts)
-    for (size_t i = 0; i + 2 < m->positions.size(); i += 3) points.push_back(Vec3(m->positions[i], m->positions[i + 1], m->positions[i + 2]));
-  Vec3 lo = points[0], hi = points[0];
-  for (Vec3 p : points) { lo = Vec3::sMin(lo, p); hi = Vec3::sMax(hi, p); }
-  int axis = 0;
-  Vec3 size = hi - lo;
-  for (int k = 1; k < 3; k++) if (size[k] > size[axis]) axis = k;
-  Vec3 center = (lo + hi) * 0.5f;
-  const int sectors = 16, bands = 8;
-  std::vector<std::vector<Vec3>> cells(sectors * bands);
-  int u = (axis + 1) % 3, v = (axis + 2) % 3;
-  for (Vec3 p : points) {
-    double a = std::atan2(p[v] - center[v], p[u] - center[u]) + PI;
-    int s = std::min(sectors - 1, int(a / (2 * PI) * sectors));
-    int b = std::min(bands - 1, int((p[axis] - lo[axis]) / size[axis] * bands));
-    cells[b * sectors + s].push_back(p * float(IN));
+// A pin's or cup's frame, from its CAD meshes (inches, its own frame): its long axis (k), the middle of its bounds,
+// and each point's place along the axis from the middle (a), how far out from it (r) and which way (angle)
+struct PieceFrame {
+  int k = 2, u = 0, v = 1;
+  Vec3 middle;
+  explicit PieceFrame(const std::vector<const Mesh*>& parts) {
+    Vec3 lo = Vec3::sReplicate(1e9f), hi = Vec3::sReplicate(-1e9f);
+    for (const Mesh* m : parts)
+      for (size_t i = 0; i + 2 < m->positions.size(); i += 3) {
+        Vec3 p(m->positions[i], m->positions[i + 1], m->positions[i + 2]);
+        lo = Vec3::sMin(lo, p);
+        hi = Vec3::sMax(hi, p);
+      }
+    Vec3 size = hi - lo;
+    k = size.GetX() >= size.GetY() && size.GetX() >= size.GetZ() ? 0 : (size.GetY() >= size.GetZ() ? 1 : 2);
+    u = (k + 1) % 3;
+    v = (k + 2) % 3;
+    middle = (lo + hi) * 0.5f;
   }
+  double along(Vec3 p) const { return p[k] - middle[k]; }
+  double out(Vec3 p) const { return std::hypot(p[u] - middle[u], p[v] - middle[v]); }
+  double angle(Vec3 p) const { return std::atan2(p[v] - middle[v], p[u] - middle[u]); }
+  Vec3 point(double a, double r, double angle) const {  // inches
+    Vec3 p = middle;
+    p.SetComponent(k, float(middle[k] + a));
+    p.SetComponent(u, float(middle[u] + r * std::cos(angle)));
+    p.SetComponent(v, float(middle[v] + r * std::sin(angle)));
+    return p;
+  }
+};
+
+// A pin collides as the CAD's shape in convex pieces along it, cut where its outline turns: its collar (the hexagonal
+// flange and its fillets, to 0.42 in either side of its middle), then each half's ribbed taper (to 1.97 in out), its neck
+// (to 2.50) and its end. Each piece the hull of the CAD's points there - thinned to the outermost in each 10 degrees
+// around and 0.05 in along it (all 13,000 of the collar's make a hull of 784 corners; these 152, within 0.006 in).
+// A hull of each whole half, as before, filled out its taper from the collar's edge: 1.26 in out where the CAD's ribs
+// are 1.0, so a pin couldn't go into a cup
+RefConst<Shape> pinShapeOf(const std::vector<const Mesh*>& parts) {
+  PieceFrame f(parts);
+  const double bands[][2] = {{-0.42, 0.42}, {0.40, 1.97}, {1.93, 2.50}, {2.45, 9}, {-1.97, -0.40}, {-2.50, -1.93}, {-9, -2.45}};
   StaticCompoundShapeSettings compound;
-  for (auto& cell : cells) {
-    if (cell.size() < 8) continue;
-    ConvexHullShapeSettings settings(cell.data(), (int)cell.size(), 0.0005f);
-    ShapeSettings::ShapeResult result = settings.Create();
-    if (!result.HasError()) compound.AddShape(Vec3::sZero(), Quat::sIdentity(), result.Get());
+  for (auto& band : bands) {
+    std::map<std::pair<int, int>, Vec3> outermost;  // (10 degree sector, 0.05 in step) -> its point furthest out
+    for (const Mesh* m : parts)
+      for (size_t i = 0; i + 2 < m->positions.size(); i += 3) {
+        Vec3 p(m->positions[i], m->positions[i + 1], m->positions[i + 2]);
+        double a = f.along(p);
+        if (a < band[0] || a > band[1]) continue;
+        std::pair<int, int> cell{int(std::floor(f.angle(p) / (PI / 18))), int(std::lround(a / 0.05))};
+        auto it = outermost.find(cell);
+        if (it == outermost.end() || f.out(p) > f.out(it->second)) outermost[cell] = p;
+      }
+    Array<Vec3> points;
+    for (auto& entry : outermost) points.push_back(entry.second * float(IN));
+    ConvexHullShapeSettings hull(points, 0.0005f);
+    compound.AddShape(Vec3::sZero(), Quat::sIdentity(), hull.Create().Get());
   }
   return compound.Create().Get();
+}
+
+// A cup collides as its wall: a ring of CUP_SECTORS convex slabs around it, in bands along it. Each slab spans two rays
+// out from its axis, from where each crosses the wall's inside to where it crosses its outside - cut from the CAD's
+// meshes every 0.01 in along it, so its three flutes, its waist's bore and lip and its rims are where the CAD has them.
+// The bands break where the wall's outline turns (CUP_TOL off a straight line, CUP_BAND apart at least), and the slabs'
+// corners sit 1/cos(11.25 deg) out so their flat faces, not their corners, lie on the CAD's surfaces. A pin dropped in
+// stops with its middle 3.32-3.35 in over the cup's, its end on the lip (the CAD's own stacks: 3.35).
+// Cost, ten of them awake on the field (lying, standing touching in a row, combos): 0.004-0.04 ms a 1 ms step each. 24
+// sectors or 0.04 in bands cost 4 times that, thinner bands 100 times (slabs that thin make the solver struggle); 0.03
+// in off a straight line loses the waist's bore (pins stopped 0.09 in high). The shell before - the CAD's points in
+// 16 x 8 cells, a hull of up to 250 corners each - was 128 heavy pieces, and cups touching each other's dragged the
+// simulator under real time
+const int CUP_SECTORS = 16;
+const double CUP_TOL = 0.015, CUP_BAND = 0.06;
+RefConst<Shape> cupShapeOf(const std::vector<const Mesh*>& parts) {
+  PieceFrame f(parts);
+  // Every triangle cut across at each level it spans: the wall's outline there, as segments
+  double lo = 1e9, hi = -1e9;
+  for (const Mesh* m : parts)
+    for (size_t i = 0; i + 2 < m->positions.size(); i += 3) {
+      double a = f.along(Vec3(m->positions[i], m->positions[i + 1], m->positions[i + 2]));
+      lo = std::min(lo, a);
+      hi = std::max(hi, a);
+    }
+  const double STEP = 0.01;
+  int levels = int((hi - lo) / STEP);
+  struct Seg { float x0, y0, x1, y1; };
+  std::vector<std::vector<Seg>> cut(levels + 1);
+  for (const Mesh* m : parts)
+    for (size_t i = 0; i + 2 < m->indices.size(); i += 3) {
+      double a[3], x[3], y[3];
+      for (int c = 0; c < 3; c++) {
+        uint32_t n = m->indices[i + c];
+        Vec3 p(m->positions[n * 3], m->positions[n * 3 + 1], m->positions[n * 3 + 2]);
+        a[c] = f.along(p);
+        x[c] = p[f.u] - f.middle[f.u];
+        y[c] = p[f.v] - f.middle[f.v];
+      }
+      double t_lo = std::min({a[0], a[1], a[2]}), t_hi = std::max({a[0], a[1], a[2]});
+      for (int l = std::max(0, int(std::ceil((t_lo - lo) / STEP))); l <= levels && lo + l * STEP < t_hi; l++) {
+        double at = lo + l * STEP;
+        float pts[2][2];
+        int n = 0;
+        for (int c = 0; c < 3 && n < 2; c++) {
+          int d = (c + 1) % 3;
+          if ((a[c] > at) == (a[d] > at)) continue;
+          double s = (at - a[c]) / (a[d] - a[c]);
+          pts[n][0] = float(x[c] + s * (x[d] - x[c]));
+          pts[n][1] = float(y[c] + s * (y[d] - y[c]));
+          n++;
+        }
+        if (n == 2) cut[l].push_back({pts[0][0], pts[0][1], pts[1][0], pts[1][1]});
+      }
+    }
+  // Each ray's crossings: the wall's inside (nearest) and outside (furthest), at each level every ray crosses it
+  const int N = CUP_SECTORS;
+  std::vector<double> at;
+  std::vector<std::vector<double>> in, out;
+  for (int l = 0; l <= levels; l++) {
+    std::vector<double> rin(N), rout(N);
+    bool all = true;
+    for (int j = 0; j < N && all; j++) {
+      double ux = std::cos(2 * PI * j / N), uy = std::sin(2 * PI * j / N);
+      rin[j] = 1e9;
+      rout[j] = -1e9;
+      for (const Seg& s : cut[l]) {
+        double dx = s.x1 - s.x0, dy = s.y1 - s.y0, den = dx * uy - dy * ux;
+        if (std::fabs(den) < 1e-12) continue;
+        double t = (s.y0 * ux - s.x0 * uy) / den;
+        if (t < 0 || t > 1) continue;
+        double r = (s.x0 + t * dx) * ux + (s.y0 + t * dy) * uy;
+        if (r <= 0) continue;
+        rin[j] = std::min(rin[j], r);
+        rout[j] = std::max(rout[j], r);
+      }
+      all = rout[j] > rin[j];
+    }
+    if (!all) continue;
+    at.push_back(lo + l * STEP);
+    in.push_back(rin);
+    out.push_back(rout);
+  }
+  // Where the outline turns: Douglas-Peucker on the wall's inside and outside (middle of the rays and furthest out)
+  std::set<size_t> breaks = {0, at.size() - 1};
+  auto simplify = [&](const std::vector<double>& r) {
+    std::function<void(size_t, size_t)> split = [&](size_t a, size_t b) {
+      double worst = 0;
+      size_t at_worst = a;
+      for (size_t i = a + 1; i < b; i++) {
+        double e = std::fabs(r[i] - (r[a] + (r[b] - r[a]) * (at[i] - at[a]) / (at[b] - at[a])));
+        if (e > worst) { worst = e; at_worst = i; }
+      }
+      if (worst <= CUP_TOL) return;
+      breaks.insert(at_worst);
+      split(a, at_worst);
+      split(at_worst, b);
+    };
+    split(0, at.size() - 1);
+  };
+  for (bool inside : {true, false})
+    for (bool furthest : {false, true}) {
+      std::vector<double> r;
+      for (size_t i = 0; i < at.size(); i++) {
+        std::vector<double> v = inside ? in[i] : out[i];
+        std::sort(v.begin(), v.end());
+        r.push_back(furthest ? v[N - 1] : v[N / 2]);
+      }
+      simplify(r);
+    }
+  std::vector<size_t> cuts;
+  for (size_t b : breaks)
+    if (cuts.empty() || at[b] - at[cuts.back()] >= CUP_BAND || b == at.size() - 1) {
+      if (!cuts.empty() && b == at.size() - 1 && at[b] - at[cuts.back()] < CUP_BAND) cuts.back() = b;
+      else cuts.push_back(b);
+    }
+  double flat = 1 / std::cos(PI / N);
+  StaticCompoundShapeSettings compound;
+  for (size_t b = 0; b + 1 < cuts.size(); b++)
+    for (int j = 0; j < N; j++) {
+      Array<Vec3> corners;
+      for (size_t level : {cuts[b], cuts[b + 1]})
+        for (int ray : {j, (j + 1) % N})
+          for (double r : {in[level][ray], out[level][ray]}) corners.push_back(f.point(at[level], r * flat, 2 * PI * ray / N) * float(IN));
+      ConvexHullShapeSettings slab(corners, 0.0003f);
+      ShapeSettings::ShapeResult result = slab.Create();
+      if (!result.HasError()) compound.AddShape(Vec3::sZero(), Quat::sIdentity(), result.Get());
+    }
+  return compound.Create().Get();
+}
+
+// A pin's or cup's mass properties: kg spread as the CAD's material is - its closed meshes, hollows and all - turning
+// about the collision shape's center of mass
+MassProperties pieceMass(const std::vector<const Mesh*>& parts, const Shape& shape, double kg) {
+  Vec3 about = shape.GetCenterOfMass();
+  double volume = 0, c[3][3] = {};
+  for (const Mesh* m : parts)
+    for (size_t i = 0; i + 2 < m->indices.size(); i += 3) {
+      Vec3 v[3];
+      for (int k = 0; k < 3; k++) {
+        uint32_t n = m->indices[i + k];
+        v[k] = Vec3(m->positions[n * 3], m->positions[n * 3 + 1], m->positions[n * 3 + 2]) * float(IN) - about;
+      }
+      // The tetrahedron from `about` to this triangle: its signed volume and its integral of x x^T
+      double det = v[0].Dot(v[1].Cross(v[2]));
+      volume += det / 6;
+      Vec3 sum = v[0] + v[1] + v[2];
+      for (int r = 0; r < 3; r++)
+        for (int s = 0; s < 3; s++) {
+          double vv = 0;
+          for (int k = 0; k < 3; k++) vv += v[k][r] * v[k][s];
+          c[r][s] += det / 120 * (vv + sum[r] * sum[s]);
+        }
+    }
+  double density = kg / volume, trace = c[0][0] + c[1][1] + c[2][2];
+  MassProperties props;
+  props.mMass = float(kg);
+  props.mInertia = Mat44::sIdentity();
+  for (int r = 0; r < 3; r++)
+    for (int s = 0; s < 3; s++) props.mInertia(r, s) = float(density * ((r == s ? trace : 0) - c[r][s]));
+  return props;
 }
 
 RefConst<Shape> hullOf(const Mesh& m) {
@@ -969,9 +1166,8 @@ bool loadCadField(const std::string& path) {
     }
     if (!shapes.count(key)) {
       if (kind == "pin") {
-        StaticCompoundShapeSettings compound;
-        for (const Mesh* m : meshes) compound.AddShape(Vec3::sZero(), Quat::sIdentity(), hullOf(*m));
-        shapes[key] = compound.Create().Get();
+        shapes[key] = pinShapeOf(meshes);
+        w->pin_mass = pieceMass(meshes, *shapes[key], PIN_MASS_KG);
         if (w->pin_meshes.empty()) {
           for (auto& part : parts) w->pin_meshes.push_back(part.mesh);
           // Its long axis and bottom, from its points
@@ -992,7 +1188,9 @@ bool loadCadField(const std::string& path) {
         }
         w->pin_shape = shapes[key];
       } else if (kind == "cup") {
-        shapes[key] = shellShape(meshes);
+        shapes[key] = cupShapeOf(meshes);
+        w->cup_mass = pieceMass(meshes, *shapes[key], CUP_MASS_KG);
+        w->piece_mass = true;
       } else {
         Mesh all;
         // A loader is always open: its field side, up to where the chute rises over the wall, doesn't collide - the
@@ -1040,7 +1238,7 @@ bool loadCadField(const std::string& path) {
       label += " " + std::to_string(++w->counts[kind == "cup"]);
     }
     addThing(label, k, shapes[key], x, y, pose[2], rot, movable, kind == "pin" ? PIN_MASS_KG : CUP_MASS_KG,
-             kind == "pin" ? 0.6 : 0.5, parts, movable ? ObjectLayer(L_OBJECT) : ObjectLayer(L_FINE));
+             movable ? 1 : MU_PLASTIC, parts, movable ? ObjectLayer(L_OBJECT) : ObjectLayer(L_FINE));
     int piece = (int)w->things.size() - 1;
     if (kind == "cup" && w->cup_parts.empty()) {
       w->cup_parts = parts;
@@ -1071,6 +1269,17 @@ bool loadCadField(const std::string& path) {
     }
   }
   for (const std::string& mesh : replaced) w->meshes.erase(mesh);
+  // How a pin sits nested in a goal: as the CAD stands one in a goal
+  BodyInterface& bi = w->physics.GetBodyInterface();
+  for (const GoalInfo& g : w->goals)
+    for (const Thing& t : w->things) {
+      if (t.kind != K_PIN) continue;
+      RVec3 p;
+      Quat r;
+      bi.GetPositionAndRotation(t.id, p, r);
+      Vec3 middle = Vec3(p) / float(IN) + r * (w->pin_bottom + w->pin_axis * float(w->pin_length / 2));
+      if (std::hypot(middle.GetX() - g.x, middle.GetY() - g.y) < 1) w->pin_in_goal = middle.GetZ() - g.top;
+    }
   return true;
 }
 
@@ -1371,9 +1580,9 @@ void buildField() {
   setupLoaders();
 }
 
-// A match load standing in the loader's chute, held there: a cup with a pin nested in its top, the way the drive team
-// drops them in - or a bare pin standing on the chute's floor, where the body model's loads.east/west say so.  false
-// when the match loads have run out
+// A match load dropped into the loader's chute, standing on its floor between its walls: a cup with a pin set in its
+// top, the way the drive team drops them in - or a bare pin, where the body model's loads.east/west say so. Each is its
+// own body: the pin sits in the cup by its weight. false when the match loads have run out
 bool loadPin(Loader& l) {
   if (l.team != 0 || w->match_loads <= 0) return false;  // Skills: through the red loaders
   if (l.x > 0 ? w->body.no_loads_east : w->body.no_loads_west) return false;
@@ -1384,21 +1593,14 @@ bool loadPin(Loader& l) {
   // Where in the chute it stands (0.1 in of room around a pin's collar or a cup's rim)
   const RealismModel& r = w->options.realism;
   double x = l.x + w->load_rng.gauss(r.error(r.load_in), 0.1), y = l.y + w->load_rng.gauss(r.error(r.load_in), 0.1);
+  l.ready_cup = -1;
   if (bare) {
-    l.ready = addPin(x, y, l.spot_z + 0.02, Quat::sIdentity(), RED, YELLOW);
+    l.ready = addPin(x, y, l.spot_z + 0.01, Quat::sIdentity(), RED, YELLOW);
   } else {
-    double cup_z = l.spot_z + CUP_HALF + 0.02;
-    int cup = addCup(x, y, cup_z, Quat::sIdentity());
-    l.ready = addPin(x, y, cup_z + PIN_OVER_CUP - w->pin_length / 2, Quat::sIdentity(), RED, YELLOW);
-    w->nested[l.ready] = cup;
-    join(l.ready, cup);
+    double cup_z = l.spot_z + CUP_HALF + 0.01;
+    l.ready_cup = addCup(x, y, cup_z, Quat::sIdentity());
+    l.ready = addPin(x, y, cup_z + NEST_IN + 0.01 - w->pin_length / 2, Quat::sIdentity(), RED, YELLOW);
   }
-  FixedConstraintSettings s;
-  s.mAutoDetectPoint = true;
-  s.mSpace = EConstraintSpace::WorldSpace;
-  BodyInterface& bi = w->physics.GetBodyInterface();
-  l.hold = static_cast<FixedConstraint*>(bi.CreateConstraint(&s, w->things[l.body].id, w->things[l.ready].id));
-  w->physics.AddConstraint(l.hold);
   return true;
 }
 
@@ -1428,33 +1630,31 @@ bool chuteEmpty(const Loader& l) {
   return !hit.HadHit();
 }
 
-// Match loading: once the claw has taken a loader's pin out and the chute's empty, the drive team drops in the next.
-// (Dropped in while the held piece was still coming out of the chute, the two pieces got stuck in each other)
+// Match loading: once the robot's taken a loader's pin out of its chute and the chute's empty, the drive team drops in
+// the next. (Dropped in while the taken piece was still coming out of the chute, the two got stuck in each other)
 void serviceLoaders() {
+  BodyInterface& bi = w->physics.GetBodyInterface();
   for (auto& l : w->loaders) {
-    if (l.ready >= 0 || w->now - l.taken_at < l.wait) continue;
+    if (l.ready >= 0) {
+      // Taken: its pin's out of the chute - out past its walls, or lifted over a combo's height
+      RVec3 p = bi.GetCenterOfMassPosition(w->things[l.ready].id);
+      double out = std::hypot(p.GetX() / IN - l.x, p.GetY() / IN - l.y), up = p.GetZ() / IN - l.spot_z;
+      if (out < LOADER_IN / 2 + 1 && up < 2 * CUP_H) continue;
+      l.ready = l.ready_cup = -1;
+      l.taken_at = w->now;
+      const RealismModel& r = w->options.realism;
+      l.wait = 0.3 + w->load_rng.uniform(0, r.error(r.load_delay_s));
+    }
+    if (w->now - l.taken_at < l.wait) continue;
     if (!chuteEmpty(l)) continue;
     if (loadPin(l))
-      event(w->now, std::string(l.x > 0 ? "east" : "west") + " red loader: " + (w->nested.count(l.ready) ? "combo" : "bare pin") +
+      event(w->now, std::string(l.x > 0 ? "east" : "west") + " red loader: " + (l.ready_cup >= 0 ? "combo" : "bare pin") +
                         " in (" + std::to_string(w->match_loads) + " match loads left)");
     else if (l.taken_at > -1e8) {
       event(w->now, "out of match loads");
       l.taken_at = -1e9;
     }
   }
-}
-
-// The claw took a loader's pin: the loader lets go of it
-void takenFromLoader(int pin) {
-  for (auto& l : w->loaders)
-    if (l.ready == pin) {
-      w->physics.RemoveConstraint(l.hold);
-      l.hold = nullptr;
-      l.ready = -1;
-      l.taken_at = w->now;
-      const RealismModel& r = w->options.realism;
-      l.wait = 0.3 + w->load_rng.uniform(0, r.error(r.load_delay_s));
-    }
 }
 
 // ============================================================================
@@ -1559,6 +1759,25 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
   std::map<std::string, Vec> origins;
   if (!readShapes(shapes_path, boxes, origins)) defaultShapes(boxes, origins);
   if (boxes["chassis"].empty()) { error = "no chassis shapes in " + shapes_path; return false; }
+  // The jaw cylinder lies across between the jaws' back ends, pinned to both. On the left jaw's body (where the CAD has
+  // it) it would swing into the grip as that jaw turns: it doesn't collide (it's behind where a piece is held)
+  for (const char* jaw : {"jaw_l", "jaw_r"}) {
+    auto& list = boxes[jaw];
+    list.erase(std::remove_if(list.begin(), list.end(), [](const BoxSpec& b) {
+      double lo = 1e9, hi = -1e9;
+      if (!b.hull.empty()) {
+        for (Vec3 p : b.hull) lo = std::min(lo, double(p.GetX())), hi = std::max(hi, double(p.GetX()));
+      } else {
+        Quat q = Quat(float(b.q[0]), float(b.q[1]), float(b.q[2]), float(b.q[3])).Normalized();
+        double reach = 0;
+        const Vec3 axes[3] = {Vec3::sAxisX(), Vec3::sAxisY(), Vec3::sAxisZ()};
+        for (int k = 0; k < 3; k++) reach += std::fabs((q * axes[k]).GetX()) * b.h[k];
+        lo = b.c[0] - reach;
+        hi = b.c[0] + reach;
+      }
+      return lo < -0.5 && hi > 0.5;
+    }), list.end());
+  }
   w->arm_pivot = origins.count("arm") ? origins["arm"] : Vec{0, 0, 14};
   w->claw_pivot = origins.count("claw") ? origins["claw"] : Vec{0, 5, 8};
   const BodyModel& b = w->body;
@@ -1620,7 +1839,7 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
   const double LB = 0.4536;
   std::map<std::string, double> volume, known;
   double total = 0, known_total = 0;
-  for (const char* name : {"chassis", "mid", "carriage", "arm", "claw", "toggler"}) {
+  for (const char* name : {"chassis", "mid", "carriage", "arm", "claw", "jaw_l", "jaw_r", "toggler"}) {
     if (boxes[name].empty() || (!strcmp(name, "mid") && !stages)) continue;
     volume[name] = 0;
     for (BoxSpec& box : boxes[name]) {
@@ -1706,6 +1925,8 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
   w->carriage = make("carriage");
   w->arm = make("arm");
   w->claw = make("claw");
+  w->jaw[0] = make("jaw_l");
+  w->jaw[1] = make("jaw_r");
   w->toggler = make("toggler");
   if (w->toggler >= 0) {
     // Its rotors spin at up to the motor's 200 rpm (21 rad/s), on a robot turning at up to 12 rad/s
@@ -1721,7 +1942,7 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     motion->SetMassProperties(EAllowedDOFs::All, props);
   }
   std::printf("Robot bodies (the body model's weights, the rest by CAD volume):");
-  for (const char* name : {"chassis", "mid", "carriage", "arm", "claw", "toggler"})
+  for (const char* name : {"chassis", "mid", "carriage", "arm", "claw", "jaw_l", "jaw_r", "toggler"})
     if (shapes.count(name)) std::printf(" %s %.2f lb", name, body_kg[name] / LB);
   if (wheeled) std::printf(", %zu wheels %.2f lb each, %zu tracking pods %.2f lb each", b.wheels.size(), b.wheel_lb, w->options.pods.size(), b.pod_lb);
   std::printf("\n");
@@ -1943,6 +2164,56 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
       drawnWheel("robot tracker " + podName(pod), {pod.x, pod.y, pod.diameter / 2}, pod.forward ? -Vec3::sAxisX() : Vec3::sAxisY(),
                  pod.diameter / 2, -1);
   }
+  // The claw's jaws (still as the CAD has them, open), each on its pivot screw at its back, turning about the claw's up,
+  // the way that brings it in round the middle of the grip box. The jaw cylinder turns them (setClawClosed) until they
+  // meet (or hold something)
+  Vec3 jaw_up = start * Vec3::sAxisZ();
+  auto jawTurn = [&](int k, double a) {  // jaw k's center of mass transform, turned a about its pivot
+    RVec3 hinge = toWorld(origins[k ? "jaw_r" : "jaw_l"]);
+    RMat44 at = bi.GetCenterOfMassTransform(w->things[w->jaw[k]].id);
+    return RMat44::sTranslation(Vec3(hinge)) * RMat44::sRotation(Quat::sRotation(jaw_up, float(a))) * RMat44::sTranslation(-Vec3(hinge)) * at;
+  };
+  double meet = JAW_SHUT_DEG * PI / 180;
+  if (w->jaw[0] >= 0 && w->jaw[1] >= 0 && origins.count("jaw_l") && origins.count("jaw_r")) {
+    double way[2];
+    for (int k = 0; k < 2; k++) {
+      RVec3 hinge = toWorld(origins[k ? "jaw_r" : "jaw_l"]);
+      const double* g = w->grip_box;
+      RVec3 middle = toWorld({(g[0] + g[1]) / 2, (g[2] + g[3]) / 2, (g[4] + g[5]) / 2});
+      Vec3 from = Vec3(bi.GetCenterOfMassPosition(w->things[w->jaw[k]].id) - hinge);
+      auto off = [&](double a) { return Vec3(hinge + Quat::sRotation(jaw_up, float(a)) * from - middle).Length(); };
+      way[k] = off(-0.2) < off(0.2) ? -1 : 1;
+    }
+    RefConst<Shape> shape[2] = {bi.GetShape(w->things[w->jaw[0]].id), bi.GetShape(w->things[w->jaw[1]].id)};
+    for (double a = 0; a < PI / 2; a += 0.25 * PI / 180) {
+      CollideShapeSettings settings;
+      AnyHitCollisionCollector<CollideShapeCollector> hit;
+      CollisionDispatch::sCollideShapeVsShape(shape[0], shape[1], Vec3::sReplicate(1), Vec3::sReplicate(1), jawTurn(0, way[0] * a),
+                                              jawTurn(1, way[1] * a), SubShapeIDCreator(), SubShapeIDCreator(), settings, hit);
+      if (hit.HadHit()) break;
+      meet = a;
+    }
+    w->jaw_shut[0] = way[0] * meet;
+    w->jaw_shut[1] = way[1] * meet;
+    std::printf("Robot: the claw's jaws shut %.1f deg each, where they meet\n", meet * 180 / PI);
+  }
+  for (int k = 0; k < 2 && w->claw >= 0; k++) {
+    int t = w->jaw[k];
+    const char* name = k ? "jaw_r" : "jaw_l";
+    if (t < 0 || !origins.count(name)) continue;
+    RVec3 hinge = toWorld(origins[name]);
+    Vec3 up = jaw_up;
+    double shut = w->jaw_shut[k];
+    HingeConstraintSettings s;
+    s.mSpace = EConstraintSpace::WorldSpace;
+    s.mPoint1 = s.mPoint2 = hinge;
+    s.mHingeAxis1 = s.mHingeAxis2 = up;
+    s.mNormalAxis1 = s.mNormalAxis2 = start * Vec3::sAxisX();
+    s.mLimitsMin = float(std::min(0.0, shut));
+    s.mLimitsMax = float(std::max(0.0, shut));
+    w->jaw_joint[k] = static_cast<HingeConstraint*>(bi.CreateConstraint(&s, w->things[w->claw].id, w->things[t].id));
+    w->physics.AddConstraint(w->jaw_joint[k]);
+  }
   // The arm at degrees from the front stop: turned this far from the CAD's pose (arm.cad_angle)
   auto armTurn = [&](double degrees) { return Quat::sRotation(arm_axis, float((degrees - w->body.arm.cad_angle) * PI / 180)); };
   // Where the claw's pivot is with the arm at degrees from the front stop
@@ -1957,7 +2228,15 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     bi.SetPositionAndRotation(w->things[w->arm].id, pivot + turn * Vec3(toWorld({0, 0, 0}) - pivot), turn * start, EActivation::Activate);
     if (w->claw < 0) return;
     Quat r = Quat::sRotation(arm_axis, float(w->claw_tilt_sign * tilt * PI / 180)) * claw_rest;
+    // The jaws go with the claw, as they are on it
+    RMat44 claw_was = bi.GetWorldTransform(w->things[w->claw].id);
     bi.SetPositionAndRotation(w->things[w->claw].id, clawPivotAfter(degrees) - r * toV(w->claw_pivot), r, EActivation::Activate);
+    RMat44 moved = bi.GetWorldTransform(w->things[w->claw].id) * claw_was.InversedRotationTranslation();
+    for (int jaw : {w->jaw[0], w->jaw[1], w->preload}) {  // ...and the preload in them
+      if (jaw < 0) continue;
+      RMat44 now = moved * bi.GetWorldTransform(w->things[jaw].id);
+      bi.SetPositionAndRotation(w->things[jaw].id, now.GetTranslation(), now.GetQuaternion().Normalized(), EActivation::Activate);
+    }
   };
   w->arm_mid_deg = w->body.arm.back_stop / 2;
   if (w->arm >= 0) {
@@ -2026,21 +2305,133 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     w->toggler_joint = static_cast<HingeConstraint*>(bi.CreateConstraint(&s, w->things[w->chassis].id, w->things[w->toggler].id));
     w->physics.AddConstraint(w->toggler_joint);
   }
-  // The arm starts where the body model says, the claw turned as its tilt port off has it
-  w->claw_tilt = w->body.claw.tilt_off_deg;
-  if (w->arm >= 0) placeArm(w->body.arm.start_angle, w->claw_tilt);
-  // A preload: a pin standing in the middle of the jaws, held there: they're shut while the grip port is off, as when
-  // the robot's turned on
+  // The robot's parts collide with each other wherever they can touch on the real robot: the claw on the intake and
+  // the toggler, the arm on the towers, the carriage on the base. Not where a slide or hinge joins two (the lift's
+  // stages, the arm on the carriage, the claw on the arm, the toggler on the chassis: their CAD parts touch along the
+  // joint), and not the running gear (wheels, rollers, tracking pods), which nothing else on the robot reaches
+  {
+    enum { S_CHASSIS, S_MID, S_CARRIAGE, S_ARM, S_CLAW, S_JAW, S_TOGGLER, S_RUNNING, S_COUNT };
+    Ref<GroupFilterTable> parts = new GroupFilterTable(S_COUNT);
+    auto joined = [&](int a, int b) { parts->DisableCollision(a, b); };
+    bool mid = w->things[w->mid].simulated;
+    if (mid) joined(S_CHASSIS, S_MID), joined(S_MID, S_CARRIAGE);
+    else joined(S_CHASSIS, S_CARRIAGE);
+    joined(w->carriage >= 0 ? S_CARRIAGE : S_CHASSIS, S_ARM);
+    joined(w->arm >= 0 ? S_ARM : S_CHASSIS, S_CLAW);
+    joined(S_CLAW, S_JAW);  // Both jaws one subgroup: they don't collide with each other either
+    joined(S_ARM, S_JAW);   // The CAD's jaws sit right on the wrist
+    joined(S_CHASSIS, S_TOGGLER);
+    for (int k = 0; k < S_RUNNING; k++) joined(k, S_RUNNING);
+    for (size_t t = 0; t < w->things.size(); t++) {
+      if (!robotKind(w->things[t].kind) || !w->things[t].simulated) continue;
+      int sub = (int)t == w->chassis ? S_CHASSIS : (int)t == w->mid ? S_MID : (int)t == w->carriage ? S_CARRIAGE
+              : (int)t == w->arm ? S_ARM : (int)t == w->claw ? S_CLAW : (int)t == w->jaw[0] || (int)t == w->jaw[1] ? S_JAW
+              : (int)t == w->toggler ? S_TOGGLER : S_RUNNING;
+      bi.SetCollisionGroup(w->things[t].id, CollisionGroup(parts, 0, CollisionGroup::SubGroupID(sub)));
+    }
+  }
+  // The arm starts where the body model says, the claw flat (its tilt port on: the program turns it on at startup,
+  // before the robot's set down) - or, where its claw would be in the robot's own parts there (the CAD's jaws reach into
+  // the intake at the front stop with the lift down), resting on them: the lowest angle it's clear
+  w->claw_tilt = w->body.claw.tilt_on_deg;
+  // A preload: a pin in the middle of the jaws along the claw's up, as a pin standing between them. The arm's start
+  // search below carries it with the claw: the lowest angle where it's clear of the robot too
   if (w->body.claw.preload && w->claw >= 0 && w->pin_shape) {
     RVec3 cp;
     Quat cr;
     bi.GetPositionAndRotation(w->things[w->claw].id, cp, cr);
     const double* b = w->grip_box;
     Vec3 middle = Vec3(cp) / float(IN) + cr * Vec3(float((b[0] + b[1]) / 2), float((b[2] + b[3]) / 2), float((b[4] + b[5]) / 2));
-    addPin(middle.GetX(), middle.GetY(), middle.GetZ() - w->pin_length / 2, Quat::sIdentity(), RED, YELLOW);
-    w->things.back().name = "preload";
-    if (!w->claw_open) tryGrip();
+    Quat turn = (cr * start.Conjugated()).Normalized();
+    Vec3 bottom = middle - turn * Vec3(0, 0, float(w->pin_length / 2));
+    w->preload = addPin(bottom.GetX(), bottom.GetY(), bottom.GetZ(), turn, RED, YELLOW);
+    w->things[w->preload].name = "preload";
+    // Out of the claw's frame at the jaws' back: as far out between the jaws as it takes to clear it
+    BodyID pin = w->things[w->preload].id;
+    AllBut only_claw;
+    for (const Thing& t : w->things) if (t.id != w->things[w->claw].id) only_claw.skip.push_back(t.id);
+    Vec3 out = cr * Vec3(0, float(b[2] + b[3] < 0 ? -1 : 1), 0) * float(0.05 * IN);  // toward the jaws' tips
+    for (int k = 0; k < 60; k++) {
+      CollideShapeSettings settings;
+      AnyHitCollisionCollector<CollideShapeCollector> hit;
+      w->physics.GetNarrowPhaseQuery().CollideShape(bi.GetShape(pin), Vec3::sReplicate(1), bi.GetCenterOfMassTransform(pin), settings,
+                                                    RVec3::sZero(), hit, {}, {}, only_claw);
+      if (!hit.HadHit()) break;
+      bi.SetPosition(pin, bi.GetPosition(pin) + out, EActivation::Activate);
+    }
   }
+  if (w->arm >= 0) {
+    auto inRobot = [&](int t) {
+      if (t < 0) return false;
+      RefConst<Shape> shape;
+      RMat44 where;
+      CollisionGroup group;
+      {
+        BodyLockRead lock(w->physics.GetBodyLockInterface(), w->things[t].id);
+        shape = lock.GetBody().GetShape();
+        where = lock.GetBody().GetCenterOfMassTransform();
+        group = lock.GetBody().GetCollisionGroup();
+      }
+      RobotParts others(w->things[t].id, group);
+      RobotOnly layers;
+      CollideShapeSettings settings;
+      ClosestHitCollisionCollector<CollideShapeCollector> hit;
+      w->physics.GetNarrowPhaseQuery().CollideShape(shape, Vec3::sReplicate(1), where, settings, RVec3::sZero(), hit, {}, layers, others);
+      return hit.HadHit() && hit.mHit.mPenetrationDepth > 0.0005f;
+    };
+    // The preload in the robot's parts other than the claw and its jaws (which hold it)
+    auto preloadInRobot = [&]() {
+      if (w->preload < 0) return false;
+      BodyLockRead lock(w->physics.GetBodyLockInterface(), w->things[w->preload].id);
+      AllBut holders;
+      for (int t : {w->claw, w->jaw[0], w->jaw[1]}) if (t >= 0) holders.skip.push_back(w->things[t].id);
+      RobotOnly layers;
+      CollideShapeSettings settings;
+      ClosestHitCollisionCollector<CollideShapeCollector> hit;
+      w->physics.GetNarrowPhaseQueryNoLock().CollideShape(lock.GetBody().GetShape(), Vec3::sReplicate(1), lock.GetBody().GetCenterOfMassTransform(),
+                                                          settings, RVec3::sZero(), hit, {}, layers, holders);
+      return hit.HadHit() && hit.mHit.mPenetrationDepth > 0.0005f;
+    };
+    double start = w->body.arm.start_angle;
+    for (double a = start; a <= w->body.arm.back_stop; a += 0.5) {
+      placeArm(a, w->claw_tilt);
+      if (!inRobot(w->arm) && !inRobot(w->claw) && !inRobot(w->jaw[0]) && !inRobot(w->jaw[1]) && !preloadInRobot()) { start = a; break; }
+    }
+    if (start > w->body.arm.start_angle)
+      std::printf("Robot: the arm starts at %.1f deg, its claw resting on the robot (the CAD's parts reach into each other under it)\n", start);
+  }
+  // The jaws shut on the preload: they're shut while the grip port is off, as when the robot's turned on. Each jaw starts
+  // where it touches it
+  if (w->preload >= 0) {
+    int pin = w->preload;
+    for (int k = 0; k < 2; k++) {
+      if (!w->jaw_joint[k]) continue;
+      BodyID id = w->things[w->jaw[k]].id;
+      RMat44 claw_at = bi.GetCenterOfMassTransform(w->things[w->claw].id);
+      RVec3 hinge = claw_at * w->jaw_joint[k]->GetLocalSpacePoint1();
+      Vec3 axis = claw_at.Multiply3x3(w->jaw_joint[k]->GetLocalSpaceHingeAxis1());
+      RMat44 jaw_at = bi.GetWorldTransform(id);
+      RefConst<Shape> shape = bi.GetShape(id);
+      AllBut only_pin;
+      for (const Thing& t : w->things) if (t.id != w->things[pin].id) only_pin.skip.push_back(t.id);
+      auto turnedBy = [&](double a) {
+        return RMat44::sTranslation(Vec3(hinge)) * RMat44::sRotation(Quat::sRotation(axis, float(a))) * RMat44::sTranslation(-Vec3(hinge)) * jaw_at;
+      };
+      double reached = 0;
+      for (double a = 0; std::fabs(a) <= std::fabs(w->jaw_shut[k]); a += w->jaw_shut[k] / 60) {
+        CollideShapeSettings settings;
+        AnyHitCollisionCollector<CollideShapeCollector> hit;
+        RMat44 at = turnedBy(a) * RMat44::sTranslation(shape->GetCenterOfMass());
+        w->physics.GetNarrowPhaseQuery().CollideShape(shape, Vec3::sReplicate(1), at, settings, RVec3::sZero(), hit, {}, {}, only_pin);
+        if (hit.HadHit()) break;
+        reached = a;
+      }
+      RMat44 placed = turnedBy(reached);
+      bi.SetPositionAndRotation(id, placed.GetTranslation(), placed.GetQuaternion().Normalized(), EActivation::Activate);
+    }
+  }
+  w->preload = -1;
+  setClawClosed(!w->claw_open, 1);
   // The whole robot (its bodies as they start): its center of mass, and its turning inertia about the vertical through it
   double mass = 0, turning = 0;
   Vec3 center = Vec3::sZero();
@@ -2120,17 +2511,18 @@ Quat chassisRotation() {
 RVec3 chassisOrigin() { return w->physics.GetBodyInterface().GetPosition(w->things[w->chassis].id); }
 RVec3 robotToWorld(Vec p) { return chassisOrigin() + chassisRotation() * toV(p); }
 
-// Placed pins and cups per goal (SC2): its stack
+// Placed pins and cups per goal (SC2): its stack, past what the field started with
 std::string placedSummary(int* pins_total, int* cups_total) {
   std::ostringstream s;
   int pins = 0, cups = 0;
   for (const GoalInfo& g : w->goals) {
-    if (g.stack.empty()) continue;
+    if (g.stack.size() <= g.at_start) continue;
     int p = 0;
-    for (int t : g.stack) p += w->things[t].kind == K_PIN;
-    s << (pins + cups ? ", " : "") << g.name << ": " << p << " pins, " << g.stack.size() - p << " cups";
+    for (size_t k = g.at_start; k < g.stack.size(); k++) p += w->things[g.stack[k]].kind == K_PIN;
+    int c = int(g.stack.size() - g.at_start) - p;
+    s << (pins + cups ? ", " : "") << g.name << ": " << p << " pins, " << c << " cups";
     pins += p;
-    cups += (int)g.stack.size() - p;
+    cups += c;
   }
   *pins_total = pins;
   *cups_total = cups;
@@ -2161,6 +2553,10 @@ std::string escape(const std::string& in) {
 }
 
 }  // namespace
+
+void updateStacks(bool quiet = false);
+std::vector<int> inJaws();
+void clearStart();
 
 // ============================================================================
 // INTERFACE
@@ -2193,6 +2589,8 @@ bool setup(const BodyModel& body, const WorldOptions& options, const std::string
   if (body.claw.has_sensor_pos) w->claw_sensor = {body.claw.sensor_pos[0], body.claw.sensor_pos[1], body.claw.sensor_pos[2]};
   buildField();
   if (!buildRobot(shapes_path, error)) return false;
+  clearStart();
+  updateStacks(true);
   w->physics.OptimizeBroadPhase();
   w->heading = options.start_heading;
   w->last_yaw = options.start_heading;
@@ -2267,6 +2665,7 @@ void step(double dt) {
   clawStep();
   if (w->options.game_objects && w->now >= w->next_loader_check) {
     serviceLoaders();
+    updateStacks();
     w->next_loader_check = w->now + 0.1;
   }
 }
@@ -2292,14 +2691,64 @@ Vec pointPosition(Vec robot_point) { return fromV(Vec3(robotToWorld(robot_point)
 
 Vec intoRobotFrame(Vec field_vector) { return fromV(chassisRotation().Conjugated() * toV(field_vector)); }
 
+// The drive team can't set the robot down in the field's pieces or walls: where its start pose has it in one, it goes
+// the least way sideways that's clear of them (up to 12 in). Started in a stack of cups, the solver spent seconds at 5-10
+// ms a 1 ms step pushing them out of it (and flung the robot)
+void clearStart() {
+  BodyInterface& bi = w->physics.GetBodyInterface();
+  std::vector<int> held = inJaws(), robot;
+  AllBut not_robot;
+  for (size_t t = 0; t < w->things.size(); t++) {
+    bool carried = std::find(held.begin(), held.end(), (int)t) != held.end();
+    if (carried || (robotKind(w->things[t].kind) && w->things[t].simulated)) {
+      robot.push_back((int)t);
+      not_robot.skip.push_back(w->things[t].id);
+    } else if (w->things[t].kind == K_FLOOR) {
+      not_robot.skip.push_back(w->things[t].id);
+    }
+  }
+  RobotBlockers blockers;
+  std::string in;
+  auto clearBy = [&](Vec3 move) {
+    for (int t : robot) {
+      BodyLockRead lock(w->physics.GetBodyLockInterface(), w->things[t].id);
+      CollideShapeSettings settings;
+      ClosestHitCollisionCollector<CollideShapeCollector> hit;
+      w->physics.GetNarrowPhaseQueryNoLock().CollideShape(lock.GetBody().GetShape(), Vec3::sReplicate(1),
+                                                          lock.GetBody().GetCenterOfMassTransform().PostTranslated(move), settings,
+                                                          RVec3::sZero(), hit, {}, blockers, not_robot);
+      if (hit.HadHit() && hit.mHit.mPenetrationDepth > 0.001f) {
+        int other = thingOf(hit.mHit.mBodyID2);
+        if (in.empty() && other >= 0) in = w->things[other].name;
+        return false;
+      }
+    }
+    return true;
+  };
+  if (clearBy(Vec3::sZero())) return;
+  for (double d = 0.25; d <= 12; d += 0.25)
+    for (int k = 0; k < 16; k++) {
+      Vec3 move(float(d * IN * std::cos(k * PI / 8)), float(d * IN * std::sin(k * PI / 8)), 0);
+      if (!clearBy(move)) continue;
+      for (int t : robot) bi.SetPosition(w->things[t].id, bi.GetPosition(w->things[t].id) + move, EActivation::Activate);
+      char text[160];
+      std::snprintf(text, sizeof(text), "robot set down %.2f in from its start pose (%+.2f, %+.2f): it was in %s", d, move.GetX() / IN,
+                    move.GetY() / IN, in.c_str());
+      std::printf("%s\n", text);
+      event(w->now, text);
+      return;
+    }
+}
+
 void placeRobot(double x, double y, double heading) {
   BodyInterface& bi = w->physics.GetBodyInterface();
   double x0, y0, h0, tilt;
   chassisPose(x0, y0, h0, tilt);
   RVec3 c0 = chassisOrigin();
   Quat turn = headingQuat(heading) * headingQuat(h0).Conjugated();
+  std::vector<int> held = inJaws();
   for (size_t t = 0; t < w->things.size(); t++) {
-    bool carried = (int)t == w->held || (int)t == w->held_cup;
+    bool carried = std::find(held.begin(), held.end(), (int)t) != held.end();
     if (!carried && (!robotKind(w->things[t].kind) || !w->things[t].simulated)) continue;
     RVec3 p;
     Quat r;
@@ -2313,6 +2762,7 @@ void placeRobot(double x, double y, double heading) {
   double change = std::remainder(heading - h0, 2 * PI);
   w->heading += change;
   w->last_yaw += change;
+  clearStart();
 }
 
 double wallShift(int wall) { return w->wall_shift[wall]; }
@@ -2463,215 +2913,109 @@ void pieceLine(int t, Vec& middle, Vec& axis) {
   axis = {axis.x / n, axis.y / n, axis.z / n};
 }
 
-bool inStack(int t) {
-  for (const GoalInfo& g : w->goals)
-    if (std::find(g.stack.begin(), g.stack.end(), t) != g.stack.end()) return true;
-  return false;
-}
-
-// The cup a pin's bottom is nested in (a pin-and-cup combo standing on the field), or -1
-int cupUnder(int pin) {
-  Vec pm, pa;
-  pieceLine(pin, pm, pa);
-  for (size_t t = 0; t < w->things.size(); t++) {
-    if (w->things[t].kind != K_CUP || inStack((int)t)) continue;
-    Vec cm, ca;
-    pieceLine((int)t, cm, ca);
-    double up = pm.z - cm.z;
-    if (std::fabs(ca.z) > 0.9 && std::hypot(pm.x - cm.x, pm.y - cm.y) < 0.6 && up > PIN_OVER_CUP - 0.5 && up < PIN_OVER_CUP + 0.5)
-      return (int)t;
-  }
-  return -1;
-}
-
-// A pin let go (with its cup, if it's a combo): if its lowest piece is right over where it nests on a goal's stack -
-// a pin into the goal or into the cup on top, a combo's cup onto the pin on top - it slides in and is Placed.  Says
-// what happened, for the event log: where it was against the nearest stack when it missed
-std::string seat(int pin) {
-  int cup = w->nested.count(pin) ? w->nested[pin] : -1;
-  int lowest = cup >= 0 ? cup : pin;
-  Vec lm, la;
-  pieceLine(lowest, lm, la);
-  GoalInfo* best = nullptr;
-  GoalInfo* nearest = nullptr;
-  Vec target{}, nearest_target{};
-  double nearest_side = 1e9;
+// Placed pieces (SC2), from where they are: a pin nested in a goal (upright in its hole, as the CAD stands one), then a
+// cup nested on that pin, a pin nested in that cup... each within NESTED_* of nested. Says what changed
+void updateStacks(bool quiet) {
   for (GoalInfo& g : w->goals) {
-    Vec t{g.x, g.y, g.top + PIN_IN_GOAL};
-    if (!g.stack.empty()) {
-      Vec tm, ta;
-      pieceLine(g.stack.back(), tm, ta);
-      t = {tm.x, tm.y, tm.z + PIN_OVER_CUP};
-    }
-    // On a pin goes a cup (a combo's); into a goal or a cup goes a bare pin
-    bool top_is_pin = !g.stack.empty() && w->things[g.stack.back()].kind == K_PIN;
-    double side = std::hypot(lm.x - t.x, lm.y - t.y);
-    if (side < nearest_side) { nearest_side = side; nearest = &g; nearest_target = t; }
-    if (top_is_pin != (cup >= 0)) continue;
-    double above = lm.z - t.z;
-    if (std::fabs(la.z) > 0.95 && side < SEAT_SIDEWAYS && above > -SEAT_BELOW && above < SEAT_ABOVE) {
-      best = &g;
-      target = t;
-    }
-  }
-  if (!best) {
-    if (!nearest || nearest_side > 12) return "";
-    char text[200];
-    std::snprintf(text, sizeof(text), ": missed %s's %s by %.1f in (x %+.1f, y %+.1f), %.1f in over where it nests%s",
-                  nearest->name.c_str(), nearest->stack.empty() ? "goal" : "stack", nearest_side, lm.x - nearest_target.x,
-                  lm.y - nearest_target.y, lm.z - nearest_target.z, std::fabs(la.z) > 0.95 ? "" : ", tipped over");
-    return text;
-  }
-  // Straight up, centered where it nests (and its pin on it), welded on
-  BodyInterface& bi = w->physics.GetBodyInterface();
-  auto place = [&](int t, Vec middle) {
-    Vec m, a;
-    pieceLine(t, m, a);
-    Quat r = bi.GetRotation(w->things[t].id);
-    Quat fix = Quat::sFromTo(toV(a).Normalized(), Vec3(0, 0, a.z >= 0 ? 1.0f : -1.0f));
-    RVec3 origin = bi.GetPosition(w->things[t].id);
-    Vec3 offset = fix * Vec3(origin - RVec3(toV(m)));  // origin from the middle, turned upright
-    bi.SetPositionAndRotation(w->things[t].id, RVec3(toV(middle)) + offset, (fix * r).Normalized(), EActivation::Activate);
-    bi.SetLinearAndAngularVelocity(w->things[t].id, Vec3::sZero(), Vec3::sZero());
-  };
-  place(lowest, target);
-  if (cup >= 0) place(pin, {target.x, target.y, target.z + PIN_OVER_CUP});
-  join(lowest, best->stack.empty() ? best->body : best->stack.back());
-  best->stack.push_back(lowest);
-  if (cup >= 0) best->stack.push_back(pin);
-  int level = 0;
-  for (int t : best->stack) level += w->things[t].kind == K_PIN;
-  return std::string(cup >= 0 ? " and its cup" : "") + ": placed on " + best->name + ", level " + std::to_string(level);
-}
-
-// The jaws shut on whatever pin is between them: its middle line through the grip box (claw frame = the robot frame
-// at the CAD's pose). Closing, they pull it to the middle of the grip box - the same hold every time
-bool tryGrip() {
-  BodyInterface& bi = w->physics.GetBodyInterface();
-  RVec3 cp;
-  Quat cr;
-  bi.GetPositionAndRotation(w->things[w->claw].id, cp, cr);
-  Quat inverse = cr.Conjugated();
-  int best = -1;
-  double side = 0, depth = 0;
-  for (size_t t = 0; t < w->things.size() && best < 0; t++) {
-    if (w->things[t].kind != K_PIN) continue;
-    Vec bottom, axis;
-    pinLine((int)t, bottom, axis);
-    if (inStack((int)t)) continue;  // Placed - not the claw's to take
-    for (double s = 0.5; s <= w->pin_length - 0.5; s += 0.5) {
-      Vec3 point(float((bottom.x + axis.x * s) * IN), float((bottom.y + axis.y * s) * IN), float((bottom.z + axis.z * s) * IN));
-      Vec q = fromV(inverse * Vec3(point - cp));
-      const double* b = w->grip_box;
-      if (q.x >= b[0] && q.x <= b[1] && q.y >= b[2] && q.y <= b[3] && q.z >= b[4] && q.z <= b[5]) {
-        best = (int)t;
-        side = q.x - (b[0] + b[1]) / 2;
-        depth = q.y - (b[2] + b[3]) / 2;
-        break;
+    std::vector<int> stack;
+    Vec next{g.x, g.y, g.top + w->pin_in_goal};  // Where the next piece's middle goes
+    Kind kind = K_PIN;
+    while (true) {
+      int found = -1;
+      Vec found_at{};
+      for (size_t t = 0; t < w->things.size() && found < 0; t++) {
+        if (w->things[t].kind != kind || w->things[t].is_static) continue;
+        Vec m, a;
+        pieceLine((int)t, m, a);
+        if (std::fabs(a.z) < std::cos(NESTED_TILT_DEG * PI / 180) || std::hypot(m.x - next.x, m.y - next.y) > NESTED_ACROSS ||
+            std::fabs(m.z - next.z) > NESTED_ALONG)
+          continue;
+        found = (int)t;
+        found_at = m;
       }
+      if (found < 0) break;
+      stack.push_back(found);
+      next = {found_at.x, found_at.y, found_at.z + NEST_IN};
+      kind = kind == K_PIN ? K_CUP : K_PIN;
     }
-  }
-  if (best < 0) return false;
-  takenFromLoader(best);
-  // A pin standing in a cup comes up with it: the combo
-  if (!w->nested.count(best)) {
-    int cup = cupUnder(best);
-    if (cup >= 0) {
-      w->nested[best] = cup;
-      join(best, cup);
+    if (stack == g.stack) continue;
+    g.stack = stack;
+    if (quiet) {
+      g.at_start = stack.size();
+      continue;
     }
+    int pins = 0;
+    for (int t : stack) pins += w->things[t].kind == K_PIN;
+    event(w->now, g.name + ": " + (stack.empty() ? "nothing placed" : "level " + std::to_string(pins) + " (" + std::to_string(pins) +
+                                                                          " pins, " + std::to_string(stack.size() - pins) + " cups)"));
   }
-  int cup = w->nested.count(best) ? w->nested[best] : -1;
-  // The jaws pull it to their middle - as far as nothing fixed holds it back; past that they pull the robot over to it
-  // instead (its tires slide). A combo still in a loader's chute is held by the chute's walls (0.1 in of room): moved
-  // the whole way it went into the chute's mesh, came out the far side, and the weld to the claw flung the robot.  Held
-  // off the middle of the jaws instead, it caught on the robot's own frame as the lift went up, with the same result
-  std::vector<int> pieces = {best}, robot;
-  if (cup >= 0) pieces.push_back(cup);
-  for (size_t t = 0; t < w->things.size(); t++)
-    if (robotKind(w->things[t].kind) && w->things[t].simulated) robot.push_back((int)t);
-  AllBut others;  // Not the robot or what it's taking against each other
-  for (int t : pieces) others.skip.push_back(w->things[t].id);
-  for (int t : robot) others.skip.push_back(w->things[t].id);
-  // How deep the bodies would be into what they can't pass through, moved by `move`
-  auto deepestIn = [&](const std::vector<int>& bodies, const ObjectLayerFilter& layers, Vec3 move) {
-    double deepest = 0;
-    for (int t : bodies) {
-      BodyLockRead lock(w->physics.GetBodyLockInterface(), w->things[t].id);
-      const Body& body = lock.GetBody();
-      CollideShapeSettings settings;
-      settings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
-      ClosestHitCollisionCollector<CollideShapeCollector> hit;
-      RMat44 where = body.GetCenterOfMassTransform().PostTranslated(move);
-      w->physics.GetNarrowPhaseQueryNoLock().CollideShape(body.GetShape(), Vec3::sReplicate(1), where, settings, RVec3::sZero(), hit, {}, layers,
-                                                          others);
-      if (hit.HadHit()) deepest = std::max(deepest, double(hit.mHit.mPenetrationDepth));
-    }
-    return deepest;
-  };
-  // The largest part (1, 1/2, 1/4... or none) of `move` that takes them no deeper in than they are (half a mm)
-  auto freePart = [&](const std::vector<int>& bodies, const ObjectLayerFilter& layers, Vec3 move) {
-    double already = deepestIn(bodies, layers, Vec3::sZero());
-    for (float part = 1; part > 0.01f; part *= 0.5f)
-      if (deepestIn(bodies, layers, move * part) <= already + 0.0005) return part;
-    return 0.0f;
-  };
-  PieceBlockers piece_blockers;
-  RobotBlockers robot_blockers;
-  Vec3 shift = cr * Vec3(float(side * IN), float(depth * IN), 0);
-  float part = freePart(pieces, piece_blockers, -shift);
-  for (int t : pieces) bi.SetPosition(w->things[t].id, bi.GetPosition(w->things[t].id) - shift * part, EActivation::Activate);
-  Vec3 rest = shift * (1 - part);
-  if (part < 1) {
-    // What the piece can't make up the robot does, as far as it's free to move
-    Vec3 robot_move = rest * freePart(robot, robot_blockers, rest);
-    for (int t : robot) bi.SetPosition(w->things[t].id, bi.GetPosition(w->things[t].id) + robot_move, EActivation::Activate);
-  }
-  w->held_cup = cup;
-  FixedConstraintSettings s;
-  s.mAutoDetectPoint = true;
-  s.mSpace = EConstraintSpace::WorldSpace;
-  s.mNumVelocityStepsOverride = WELD_VELOCITY_STEPS;
-  s.mNumPositionStepsOverride = WELD_POSITION_STEPS;
-  w->grip = static_cast<FixedConstraint*>(bi.CreateConstraint(&s, w->things[w->claw].id, w->things[best].id));
-  w->physics.AddConstraint(w->grip);
-  w->held = best;
-  w->closing_until = 0;
-  event(w->now, "claw grabbed " + w->things[best].name + (cup >= 0 ? " with " + w->things[cup].name : ""));
-  return true;
 }
 
-// The piston takes JAW_CLOSE_S to shut the jaws: a pin that gets between them by then (the drive keeps pushing in) is
-// held
-const double JAW_CLOSE_S = 0.12;
+// The pins and cups touching body t (within 1 mm)
+std::vector<int> piecesTouching(int t) {
+  RefConst<Shape> shape;
+  RMat44 where;
+  {
+    BodyLockRead lock(w->physics.GetBodyLockInterface(), w->things[t].id);
+    shape = lock.GetBody().GetShape();
+    where = lock.GetBody().GetCenterOfMassTransform();
+  }
+  class Pieces final : public ObjectLayerFilter {
+   public:
+    bool ShouldCollide(ObjectLayer layer) const override { return layer == L_OBJECT; }
+  } pieces;
+  CollideShapeSettings settings;
+  settings.mMaxSeparationDistance = 0.001f;
+  AllHitCollisionCollector<CollideShapeCollector> hits;
+  AllBut self;
+  self.skip.push_back(w->things[t].id);
+  w->physics.GetNarrowPhaseQuery().CollideShape(shape, Vec3::sReplicate(1), where, settings, RVec3::sZero(), hits, {}, pieces, self);
+  std::vector<int> out;
+  for (const CollideShapeResult& hit : hits.mHits) {
+    int other = thingOf(hit.mBodyID2);
+    if (other >= 0 && std::find(out.begin(), out.end(), other) == out.end()) out.push_back(other);
+  }
+  return out;
+}
 
+// What the jaws are holding: the pieces they touch, and what's nested on those (a combo's cup)
+std::vector<int> inJaws() {
+  std::vector<int> held;
+  for (int jaw : w->jaw)
+    if (jaw >= 0)
+      for (int t : piecesTouching(jaw))
+        if (std::find(held.begin(), held.end(), t) == held.end()) held.push_back(t);
+  for (size_t k = 0, n = held.size(); k < n; k++)
+    for (int t : piecesTouching(held[k]))
+      if (std::find(held.begin(), held.end(), t) == held.end()) held.push_back(t);
+  return held;
+}
+
+// The jaw cylinder's valve: shut or open, at the air there is now (slow: how much slower than at 100 psi it moves)
 void setClawClosed(bool closed, double slow) {
   if (closed == w->claw_open) event(w->now, closed ? "claw closed" : "claw open");
   w->claw_open = !closed;
-  if (!closed) {
-    w->closing_until = 0;
-    if (w->grip) {
-      w->physics.RemoveConstraint(w->grip);
-      w->grip = nullptr;
-      event(w->now, "claw let go of " + w->things[w->held].name + seat(w->held));
-      w->held = -1;
-      w->held_cup = -1;
-    }
-    return;
+  w->jaw_psi = 100 / (slow * slow);
+  w->report_grip_at = closed ? w->now + JAW_CLOSE_S * slow + 0.05 : -1;
+  BodyInterface& bi = w->physics.GetBodyInterface();
+  for (int k = 0; k < 2; k++) {
+    if (!w->jaw_joint[k]) continue;
+    double way = w->jaw_shut[k] > 0 ? 1 : -1, speed = JAW_SHUT_DEG * PI / 180 / (JAW_CLOSE_S * slow);
+    double torque = (closed ? JAW_PULL_N : JAW_PUSH_N) * w->jaw_psi / 100 * JAW_LEVER_M;
+    w->jaw_joint[k]->SetMotorState(EMotorState::Velocity);
+    w->jaw_joint[k]->SetTargetAngularVelocity(float(closed ? way * speed : -way * speed));
+    w->jaw_joint[k]->GetMotorSettings().SetTorqueLimit(float(torque));
+    bi.ActivateBody(w->things[w->jaw[k]].id);
   }
-  if (w->grip || w->claw < 0) return;
-  w->closing_until = w->now + JAW_CLOSE_S * slow;
-  tryGrip();
 }
 
-// While the jaws are shutting
+// Once the jaws have had time to shut: what they're holding
 void clawStep() {
-  if (w->closing_until <= 0 || w->grip) return;
-  if (tryGrip()) return;
-  if (w->now >= w->closing_until) {
-    w->closing_until = 0;
-    event(w->now, "claw closed on nothing");
-  }
+  if (w->report_grip_at < 0 || w->now < w->report_grip_at) return;
+  w->report_grip_at = -1;
+  std::string held;
+  for (int t : inJaws()) held += (held.empty() ? "" : ", ") + w->things[t].name;
+  event(w->now, held.empty() ? "claw closed on nothing" : "claw holding " + held);
 }
 
 // What a distance sensor's light reflects off: everything real - the field, pieces, and the robot's own parts in front
@@ -2845,7 +3189,8 @@ std::string json(const std::string& glb_base64) {
     std::vector<std::pair<std::string, int>> map;
     for (auto& entry : w->body.cad_nodes) {
       int t = entry.first == "chassis" ? w->chassis : entry.first == "carriage" ? w->carriage : entry.first == "arm" ? w->arm
-            : entry.first == "claw" ? w->claw : entry.first == "mid" ? w->mid : entry.first == "toggler" ? w->toggler : -1;
+            : entry.first == "claw" ? w->claw : entry.first == "mid" ? w->mid : entry.first == "toggler" ? w->toggler
+            : entry.first == "jaw_l" ? w->jaw[0] : entry.first == "jaw_r" ? w->jaw[1] : -1;
       if (t >= 0) map.push_back({entry.second, t});
     }
     map.insert(map.end(), w->wheel_nodes.begin(), w->wheel_nodes.end());

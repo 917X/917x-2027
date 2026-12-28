@@ -13,7 +13,11 @@ mass.chassis = rest -0.26 0.95 3.55 0.066  # base and what the CAD lacks, less t
 mass.mid = 0.28 0.00 -0.37 10.69           # the lift's two middle stages
 mass.carriage = 0.78 0.00 0.51 11.18       # the inner stages, with the arm's two 5.5 W motors and pinions
 mass.arm = 0.50 0.02 -2.05 10.55           # L-channel arms, braces, the 36T gears, the claw's tilt cylinders
-mass.claw = 0.29 0.06 -6.47 6.83           # jaws, jaw cylinder, cross-channel, distance sensor
+mass.claw = 0.133 -0.06 -5.83 6.64         # cross-channel, wrist, distance sensor (0.29 lb with the jaws)
+# The jaws, each on its pivot (polycarbonate 1.20 g/cm3, steel hardware, the cylinder's aluminium body): the left one
+# with the jaw cylinder pinned to it (52 g), the right one (19 g)
+mass.jaw_l = 0.114 1.25 -6.92 7.15
+mass.jaw_r = 0.043 -2.72 -7.27 6.58
 
 # The code's field frame is the official field drawing turned -90 degrees: the red loaders are at y = -66.5
 field_turn_deg = -90
@@ -31,6 +35,8 @@ cad.body.mid = mid                 # the lift's middle stages (drawn halfway up,
 cad.body.carriage = front          # the lift's inner stages: the arm's pivot drive rides on them
 cad.body.arm = arm
 cad.body.claw = claw
+cad.body.jaw_l = jaw_l             # the claw's jaws, each turning on its pivot (the jaw cylinder rides on the left one)
+cad.body.jaw_r = jaw_r
 cad.min_part_in = 0.75             # smaller parts (screws, nuts) don't collide
 
 # How much of the robot is its own bodies (3D): 0 = the chassis on the drive model's fitted tire forces, 1 = each drive

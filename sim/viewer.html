@@ -1773,7 +1773,7 @@ function start() {
       }
       return from + (state - from) * Math.min(1, (t - at) / 0.12);
     }
-    const jaws = list.filter(p => p.extras.kind === 'jaw' && p.obj);
+    const jaws = list.filter(p => p.extras.kind === 'jaw' && p.obj && !hasBody(p));   // a jaw with its own body: posed by it
     const cylinders = list.filter(p => p.extras.kind === 'cylinder' && p.obj && pieces.get(p.extras.rod)?.obj && pieces.get(p.extras.point)?.obj).map(c => {
       const rod = pieces.get(c.extras.rod), point = pieces.get(c.extras.point);
       // At the CAD's pose: the rod end's pin seen from the cylinder's parent, the cylinder's axis in its own frame
