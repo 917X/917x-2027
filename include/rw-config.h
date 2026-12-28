@@ -25,6 +25,7 @@ extern DistReset distReset;  // distance resets that log - not called anywhere y
 // src/rw-user.cpp
 void skillz();
 void skillsV2();  // src/skills_v2.cpp
+void robotTest();  // src/robot_test.cpp
 void old_skills();
 void sawp();
 void sawp_alliance_onepin();  // src/sawp_alliance_onepin.cpp - not in the selector

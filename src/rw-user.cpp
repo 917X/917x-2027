@@ -245,6 +245,7 @@ void runPreAutonomous() {
   // startMcl();
 
   // Autonomous routines for the selector, in the order they appear on the Brain screen
+  addRoutine("Robot Test", robotTest);
   addRoutine("Skills V2", skillsV2);
   addRoutine("Skills", skillz);
   addRoutine("SAWP", sawp);
