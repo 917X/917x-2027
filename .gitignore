@@ -5,6 +5,8 @@
 # Executables
 *.bin
 *.elf
+# (Not the simulator's field model)
+!sim/field-override.bin
 
 # PROS
 bin/
