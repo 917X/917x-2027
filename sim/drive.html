@@ -245,7 +245,8 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
   function onState(m) {
     const now = performance.now(), s = m.state;
     if (s.poses) {
-      if (frames.length && m.t < frames[frames.length - 1].t) frames.length = 0;   // a reset: a new clock
+      if (frames.length && m.t < frames[frames.length - 1].t) { frames.length = 0; liveEvents.length = 0; }   // a reset: a new clock
+      for (const text of s.events || []) liveEvents.push([m.t, text]);
       frames.push({ t: m.t, poses: s.poses });
       if (frames.length > 30) frames.shift();
     }
@@ -293,6 +294,9 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
   // robot moves smoothly every display frame however the updates' arrival jitters. The drawn time runs with the
   // simulated clock (rtf) and is pulled toward the newest update minus the delay
   const frames = [], timing = { gaps: [], draws: [] };
+  // The 3D world's events (claw open / closed / grabbed...) on the simulated clock: the 3D view reads them like a
+  // replay's (SIM.world3d.events)
+  const liveEvents = SIM.world3d ? (SIM.world3d.events = SIM.world3d.events || []) : [];
   let drawT = null, lastDraw = 0;
   const DELAY_S = 0.025;
   function drawPoses(ts) {
@@ -308,7 +312,7 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
     while (i > 0 && frames[i - 1].t > drawT) i--;
     const b = frames[i], a = frames[Math.max(0, i - 1)];
     const f = b.t > a.t ? Math.max(0, Math.min(1, (drawT - a.t) / (b.t - a.t))) : 1;
-    window.replay.livePoses(f >= 1 || a === b ? b.poses : blend(a.poses, b.poses, f));
+    window.replay.livePoses(f >= 1 || a === b ? b.poses : blend(a.poses, b.poses, f), drawT);
   }
   requestAnimationFrame(drawPoses);
   function blend(pa, pb, f) {
@@ -425,6 +429,7 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
   const events = new EventSource('/api/drive/stream');
   events.onmessage = e => onState(JSON.parse(e.data));
   events.addEventListener('status', e => onStatus(JSON.parse(e.data)));
+  events.addEventListener('history', e => { liveEvents.length = 0; liveEvents.push(...JSON.parse(e.data)); });
   events.onerror = () => { $('statusBadge').textContent = 'disconnected'; $('statusBadge').className = 'live warn'; };
 
   $('reset').addEventListener('click', e => {

@@ -2244,6 +2244,16 @@ std::string livePoses() {
   return out;
 }
 
+std::string liveEvents() {
+  static size_t sent = 0;
+  static bool first = true;
+  std::string out;
+  if (first && w->claw >= 0) out = w->claw_open ? "\"claw open\"" : "\"claw closed\"";  // how the claw starts, like a replay
+  first = false;
+  for (; sent < w->events.size(); sent++) out += (out.empty() ? "\"" : ",\"") + escape(w->events[sent].second) + "\"";
+  return out;
+}
+
 void recordFrame(double t) {
   if (w->frames.empty()) {
     w->time_offset = w->now - t;  // Events are stamped on the physics clock

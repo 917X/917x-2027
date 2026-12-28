@@ -85,6 +85,7 @@ double rayFromRobot(Vec robot_point, double angle_deg, double max_in);
 // Replay: call every frame interval; json() is SIM.world3d
 void recordFrame(double t);
 std::string livePoses();  // Live driving: every body a frame can list, posed now ([id, x, y, z, qx, qy, qz, qw],...)
+std::string liveEvents(); // Live driving: the events since it was last asked, as JSON strings ("claw open",...)
 void event(double t, const std::string& text);
 std::string json(const std::string& glb_base64);
 std::string scoreSummary();  // Placed pins per goal, for the run summary

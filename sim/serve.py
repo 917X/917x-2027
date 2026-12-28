@@ -43,7 +43,7 @@ NO_INPUT = "0 0 0 0 0"
 drive_cv = threading.Condition()
 drive = {"proc": None, "gen": 0, "status": "off", "message": "", "log": [], "header": None, "version": 0,
          "msg": None, "n": 0, "clients": 0, "idle_since": time.time(), "seq": 0, "pages": {}, "input": NO_INPUT,
-         "input_at": 0.0}
+         "input_at": 0.0, "events": []}
 
 
 def log(line):
@@ -218,7 +218,7 @@ def drive_start():
         if drive["proc"] is not None or drive["status"] == "starting":
             return
         drive["gen"] += 1
-        drive.update(status="starting", message="Building and starting...", log=[], input=NO_INPUT)
+        drive.update(status="starting", message="Building and starting...", log=[], input=NO_INPUT, events=[])
         drive_cv.notify_all()
         gen = drive["gen"]
     threading.Thread(target=drive_run, args=(gen,), daemon=True).start()
@@ -261,11 +261,17 @@ def drive_run(gen):
 
     for line in proc.stdout:
         if line.startswith(b"S "):
+            msg = line[2:].rstrip(b"\n")
+            events = []
+            if b'"events":["' in msg:  # Claw opened, closed, gripped...: kept for pages that join later
+                m = json.loads(msg)
+                events = [[m["t"], text] for text in m["state"]["events"]]
             with drive_cv:
                 if drive["gen"] != gen:
                     break
-                drive["msg"] = line[2:].rstrip(b"\n")
+                drive["msg"] = msg
                 drive["n"] += 1
+                drive["events"] += events
                 drive_cv.notify_all()
         elif line.startswith(b"H "):
             header = line[2:].rstrip(b"\n").replace(b"</", b"<\\/")
@@ -425,7 +431,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         drive_start()
         with drive_cv:
             drive["clients"] += 1
-        seen_n, seen_status = -1, None
+            # The events so far (the page adds each update's own after these)
+            history = json.dumps(drive["events"]).encode()
+            seen_n = drive["n"]
+        seen_status = None
+        try:
+            self.wfile.write(b"event: history\ndata: " + history + b"\n\n")
+        except OSError:
+            pass
         try:
             while True:
                 with drive_cv:

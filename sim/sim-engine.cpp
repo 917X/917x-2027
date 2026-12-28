@@ -1476,7 +1476,7 @@ std::string liveState() {
   data << "],\"adi\":\"";
   for (int p = 1; p <= 8; p++) data << (adi_out[p] ? '1' : '0');
   data << "\"";
-  if (world3d) data << ",\"poses\":[" << p3::livePoses() << "]";
+  if (world3d) data << ",\"poses\":[" << p3::livePoses() << "],\"events\":[" << p3::liveEvents() << "]";
   data << "}";
   return data.str();
 }
