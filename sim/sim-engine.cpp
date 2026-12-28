@@ -97,6 +97,14 @@ const double V5_W0 = 122.7 / 100.0;  // The motor line's free speed, in rated sp
 const double V5_GOVERNOR = 20;       // The speed cap's stiffness: stalls of torque per rated speed of error
 double stallNm(double watts, double free_rpm) { return (watts >= 8 ? 2.1 : 1.05) * 100.0 / free_rpm; }
 
+// The motor's own losses - its bearings, the iron in its windings, its cartridge's gears - as torque at its output,
+// fractions of the current-limited stall. VEX's curves (the 11 W chart, VEXforum 135200's straight-line fit) draw
+// 0.14 A at free speed: x Kt 0.85 Nm/A (3.99 Nm / 4.69 A) = 0.119 Nm at the 100 rpm output, 5.7% of 2.1 Nm, at rated
+// speed. Split: MOTOR_DRAG_DRY at any speed (its breakaway), the rest growing with speed. The published curves are
+// what's left at the output, so powered they're in already; unpowered (coast, brake's shorted windings) the motor
+// is back-driven against all of them
+const double MOTOR_DRAG_DRY = 0.03, MOTOR_DRAG_RATED = 0.057;
+
 // Torque (fraction of the current-limited stall) for this PWM (volts) at speed (fraction of rated)
 double v5Torque(double volts, double speed) {
   double line = V5_T0 * (volts / 12.0 - speed / V5_W0);  // The windings at this PWM against back-EMF
@@ -294,27 +302,34 @@ void takeDriveCommands() {
 
 // Detail 1+: each side's motors turn its wheels through the gears (the wheels are bodies, gripping the tiles
 // themselves). Every motor on its own command, the V5 motor model (v5Torque); the gear train passes
-// drive.gear_efficiency of it, its bearings drag with the drive model's kS (dry), and the tires roll against
-// drive.rolling_resistance of the weight on them. Motor degrees per wheel radian
+// drive.gear_efficiency of it. Dry drag on the axles: each motor's breakaway (MOTOR_DRAG_DRY), the shafts in their
+// bearings (drive.bearing_drag) and the tires rolling (drive.rolling_resistance), of the weight on them. A motor
+// that isn't powered (coast, brake) is back-driven through the gears against its losses growing with speed too.
+// Motor degrees per wheel radian
 double drive_ratio = 1;
 void wheelDrive3d() {
   takeDriveCommands();
+  double efficiency = robot.body.gear_efficiency;
   for (int s = 0; s < 2; s++) {
     const std::vector<int32_t>& ports = s == 0 ? robot.left_ports : robot.right_ports;
     if (ports.empty()) continue;
     double pos = p3::sideWheelAngle(s) * 180 / PI * drive_ratio, vel = p3::sideWheelRate(s) * 180 / PI * drive_ratio;
-    double free_rpm = motors()[ports[0]].free_rpm, stall = stallNm(11, free_rpm), torque = 0;
+    double free_rpm = motors()[ports[0]].free_rpm, stall = stallNm(11, free_rpm), torque = 0, losses = 0;
+    double speed = vel / (free_rpm * 6.0);  // Fraction of rated
     for (int32_t p : ports) {
       MotorState taken = drive_taken.count(p) ? drive_taken[p] : motors()[p];
       torque += motorTorqueFraction(taken, pos, vel, stall) * stall * drive_ratio;
+      if (taken.mode == 0 && taken.stop_mode != 2) losses += (MOTOR_DRAG_RATED - MOTOR_DRAG_DRY) * speed * stall * drive_ratio;
       MotorState& m = motors()[p];
       m.applied_v = taken.applied_v;
       m.current_a = taken.current_a;
       m.torque_nm = taken.torque_nm;
     }
-    torque *= robot.body.gear_efficiency * side_gain[s] * (1 + gauss(real.error(real.accel_noise)));
-    double rolling = robot.body.rolling_resistance * p3::robotMassKg() / 2 * 9.81 * robot.body.wheels[0].diameter / 2 * M_PER_IN;
-    double drag = ports.size() * stall * drive_ratio * side_model[s].kS / 12 + rolling;
+    // Back-driven, the wheels turn the motors through the same gears: what the motors take, over the efficiency
+    torque = torque * efficiency * side_gain[s] * (1 + gauss(real.error(real.accel_noise))) - losses / efficiency;
+    double weight = p3::robotMassKg() / 2 * 9.81, radius = robot.body.wheels[0].diameter / 2 * M_PER_IN;
+    double drag = ports.size() * MOTOR_DRAG_DRY * stall * drive_ratio / efficiency +
+                  (robot.body.bearing_drag + robot.body.rolling_resistance) * weight * radius;
     p3::driveSide(s, torque, drag);
   }
 }
