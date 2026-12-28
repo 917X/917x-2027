@@ -28,7 +28,7 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
 </script>
 <header>
   <h1>RW Sim Drive</h1>
-  <span class="sub">Driver control, live: <code>opcontrol()</code> → <code>runDriver()</code> on the empty field</span>
+  <span class="sub">Driver control, live: <code>opcontrol()</code> → <code>runDriver()</code> on the <span id="fieldName">field</span></span>
   <span class="live" id="statusBadge">connecting</span>
   <span class="live" id="rtfBadge" hidden></span>
   <a class="live" href="/" style="margin-left:auto">Replay and Tune</a>
@@ -41,6 +41,7 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
           <button data-cam="follow">Chase</button><button data-cam="overview">Overview</button><button data-cam="top">Top</button>
         </div>
         <label hidden><input type="checkbox" id="paths3d"></label>
+        <select id="fieldPick" aria-label="Field"><option value="full">Full field</option><option value="empty">Empty field</option></select>
         <button id="reset" class="primary">Reset robot</button>
         <span class="hint">W/S drive, A/D turn (arrows too). Drag to orbit</span>
       </div>
@@ -425,6 +426,8 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
     $('log').textContent = st.log.join('\n');
     if (st.status === 'failed') $('logBox').open = true;
     if (st.status === 'running' && st.version !== LIVE_VERSION) location.reload();
+    $('fieldPick').value = st.field;
+    $('fieldName').textContent = st.field === 'full' ? 'full field' : 'empty field';
   }
   const events = new EventSource('/api/drive/stream');
   events.onmessage = e => onState(JSON.parse(e.data));
@@ -436,6 +439,12 @@ var LIVE_VERSION = /*LIVE_VERSION*/0;
     e.currentTarget.blur();
     trail.length = 0; beliefTrail.length = 0;
     fetch('/api/drive/reset', { method: 'POST', body: '{}' });
+  });
+  // A different field restarts the simulator on it (a new world: the page reloads once it's running)
+  $('fieldPick').addEventListener('change', e => {
+    e.currentTarget.blur();
+    trail.length = 0; beliefTrail.length = 0;
+    fetch('/api/drive/reset', { method: 'POST', body: JSON.stringify({ field: e.currentTarget.value }) });
   });
   // Clicks on buttons and the 3D view shouldn't keep focus where Space or arrows would act on them
   document.addEventListener('click', e => { if (e.target.matches('button')) e.target.blur(); });

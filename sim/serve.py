@@ -40,10 +40,13 @@ VIEWER = "sim/viewer.html"
 DRIVE_IDLE_S = 30       # No driver page this long: stop the simulator
 DEADMAN_S = 0.6         # No input from the page this long: let go of the controller
 NO_INPUT = "0 0 0 0 0"
+# The full field's start: the Skills start spot, facing into the field (driver mode starts with the claw out in front,
+# which at the Skills heading would be in the wall). The empty field starts at --start
+FIELD_START = "-0.5,-63.25,0"
 drive_cv = threading.Condition()
 drive = {"proc": None, "gen": 0, "status": "off", "message": "", "log": [], "header": None, "version": 0,
          "msg": None, "n": 0, "clients": 0, "idle_since": time.time(), "seq": 0, "pages": {}, "input": NO_INPUT,
-         "input_at": 0.0, "events": []}
+         "input_at": 0.0, "events": [], "field": "full"}
 
 
 def log(line):
@@ -235,10 +238,14 @@ def drive_stop(status="off", message=""):
 
 
 def drive_run(gen):
-    args = ["sh", "sim/run-sim.sh", "--live", "--walls"]
+    args = ["sh", "sim/run-sim.sh", "--live"]
     with lock:
-        if options["start"]:
-            args += ["--start", str(options["start"])]
+        if drive["field"] == "full":
+            args += ["--start", FIELD_START]
+        else:
+            args.append("--walls")
+            if options["start"]:
+                args += ["--start", str(options["start"])]
         if options["seed"]:
             args += ["--seed", str(options["seed"])]
         if options["ideal"]:
@@ -330,7 +337,7 @@ def drive_monitor():
 
 def drive_status():
     return {"status": drive["status"], "message": drive["message"], "version": drive["version"],
-            "log": drive["log"][-40:]}
+            "field": drive["field"], "log": drive["log"][-40:]}
 
 
 DRIVE_WAITING = """<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=1><title>RW Sim Drive</title>
@@ -469,6 +476,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         int(data.get("buttons", 0)))
             return self.send(200, {"ok": True})
         if url.path == "/api/drive/reset":
+            if data.get("field") in ("full", "empty"):
+                with drive_cv:
+                    drive["field"] = data["field"]
             drive_stop()
             drive_start()
             return self.send(202, {"ok": True})
