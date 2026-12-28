@@ -1164,7 +1164,7 @@ void takenFromLoader(int pin) {
 // ============================================================================
 // ROBOT
 // ============================================================================
-struct BoxSpec { double c[3], h[3], q[4]; };
+struct BoxSpec { double c[3], h[3], q[4]; double lb = 0; };  // lb: a part of known weight (0: shares the rest by volume)
 
 bool readShapes(const std::string& path, std::map<std::string, std::vector<BoxSpec>>& boxes, std::map<std::string, Vec>& origins) {
   std::ifstream in(path);
@@ -1203,13 +1203,16 @@ void defaultShapes(std::map<std::string, std::vector<BoxSpec>>& boxes, std::map<
   origins["claw"] = {0, 5.5, 7.7};
 }
 
-RefConst<Shape> compoundOf(const std::vector<BoxSpec>& list, double& volume) {
+// The boxes as one shape: known parts at their weight, the rest at density (kg/m3) - so its mass is where it really is
+RefConst<Shape> compoundOf(const std::vector<BoxSpec>& list, double density) {
   StaticCompoundShapeSettings compound;
-  volume = 0;
   for (const BoxSpec& b : list) {
+    float r = std::min(float(std::min({b.h[0], b.h[1], b.h[2]}) * IN * 0.5), 0.001f);  // As box()
+    Ref<BoxShape> part = new BoxShape(Vec3(float(b.h[0] * IN), float(b.h[1] * IN), float(b.h[2] * IN)), r);
+    double m3 = 8 * b.h[0] * b.h[1] * b.h[2] * IN * IN * IN;
+    part->SetDensity(float(b.lb > 0 ? b.lb * 0.4536 / m3 : density));
     compound.AddShape(Vec3(float(b.c[0] * IN), float(b.c[1] * IN), float(b.c[2] * IN)), Quat(float(b.q[0]), float(b.q[1]), float(b.q[2]), float(b.q[3])).Normalized(),
-                      box(b.h[0], b.h[1], b.h[2]));
-    volume += 8 * b.h[0] * b.h[1] * b.h[2];
+                      part);
   }
   ShapeSettings::ShapeResult result = compound.Create();
   if (result.HasError()) { std::fprintf(stderr, "robot shape: %s\n", result.GetError().c_str()); std::exit(2); }
@@ -1266,24 +1269,40 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
     chassis = kept;
   }
 
-  // Mass: the robot's weight shared by volume, less the wheels and pods
-  std::map<std::string, double> volume;
-  std::map<std::string, RefConst<Shape>> shapes;
-  double total = 0;
+  // Mass: the V5 motors (the CAD's 2.26 x 2.82 x 1.30 in boxes) at their 0.342 lb each (VEX's spec); the rest of the
+  // robot's weight, less the wheels and pods, shared by volume. (All by volume, the drive's six motors - a sixth of the
+  // robot, an inch and a half off the floor - got 0.55 lb between them, and its center of mass sat 4.9 in up)
+  const double LB = 0.4536;
+  std::map<std::string, double> volume, known;
+  double total = 0, known_total = 0;
   for (const char* name : {"chassis", "mid", "carriage", "arm", "claw"}) {
     if (boxes[name].empty() || (!strcmp(name, "mid") && !stages)) continue;
-    shapes[name] = compoundOf(boxes[name], volume[name]);
+    volume[name] = 0;
+    for (BoxSpec& box : boxes[name]) {
+      double h[3] = {box.h[0], box.h[1], box.h[2]};
+      std::sort(h, h + 3);
+      if (std::fabs(h[0] - 0.65) < 0.1 && std::fabs(h[1] - 1.13) < 0.12 && std::fabs(h[2] - 1.41) < 0.12) box.lb = 0.342;
+      if (box.lb > 0) known[name] += box.lb * LB;
+      else volume[name] += 8 * box.h[0] * box.h[1] * box.h[2];
+    }
     total += volume[name];
+    known_total += known[name];
   }
-  const double LB = 0.4536;
   double wheel_kg = b.wheel_lb * LB, pod_kg = b.pod_lb * LB;
   w->robot_mass = b.mass_lb * LB;
   double bodies_mass = w->robot_mass - (wheeled ? b.wheels.size() * wheel_kg + w->options.pods.size() * pod_kg : 0);
+  double density = (bodies_mass - known_total) / (total * IN * IN * IN);  // kg/m3 of the rest
+  std::map<std::string, RefConst<Shape>> shapes;
+  std::map<std::string, double> body_kg;
+  for (auto& entry : volume) {
+    shapes[entry.first] = compoundOf(boxes[entry.first], density);
+    body_kg[entry.first] = known[entry.first] + density * entry.second * IN * IN * IN;
+  }
   double sx = w->options.start_x, sy = w->options.start_y;
   Quat start = headingQuat(w->options.start_heading);
   auto make = [&](const char* name) {
     if (!shapes.count(name)) return -1;
-    double mass = std::max(0.05, bodies_mass * volume[name] / total);
+    double mass = std::max(0.05, body_kg[name]);
     int t = addThing(std::string("robot ") + name, K_ROBOT, shapes[name], sx, sy, 0.02, start, true, mass, 0.4, {}, L_ROBOT);
     BodyLockWrite lock(w->physics.GetBodyLockInterface(), w->things[t].id);
     lock.GetBody().GetMotionProperties()->SetLinearDamping(0.0f);
@@ -1296,9 +1315,9 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
   w->carriage = make("carriage");
   w->arm = make("arm");
   w->claw = make("claw");
-  std::printf("Robot bodies (weight shared by CAD volume):");
+  std::printf("Robot bodies (%.0f motors at 0.342 lb, the rest by CAD volume):", known_total / LB / 0.342);
   for (const char* name : {"chassis", "mid", "carriage", "arm", "claw"})
-    if (shapes.count(name)) std::printf(" %s %.2f lb", name, bodies_mass * volume[name] / total / LB);
+    if (shapes.count(name)) std::printf(" %s %.2f lb", name, body_kg[name] / LB);
   if (wheeled) std::printf(", %zu wheels %.2f lb each, %zu tracking pods %.2f lb each", b.wheels.size(), b.wheel_lb, w->options.pods.size(), b.pod_lb);
   std::printf("\n");
   if (w->mid < 0) {
@@ -1419,9 +1438,17 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
       }
       if (rollers) {
         // Its rollers, in two rows offset by half a roller, each spinning on its own axle around the rim
+        // Each a barrel along its axle (shape y), its outside on the wheel's circle - so the wheel rolls on a round rim,
+        // not over the ends of cylinders. A row's rollers fill 90% of their share of it
         int n = wh.rollers;
-        double kg = wheel_kg * 0.3 / n, ring = r - roller_r, half_len = ring * PI / (n / 2) * 0.45;
-        RefConst<Shape> roller = new CylinderShape(float(half_len * IN), float(roller_r * IN), 0.001f);
+        double kg = wheel_kg * 0.3 / n, ring = r - roller_r, half_len = ring * std::sin(PI / (n / 2)) * 0.9;
+        std::vector<Vec3> barrel;
+        for (int j = -3; j <= 3; j++) {
+          double s = half_len * j / 3, rho = std::sqrt(r * r - s * s) - ring;
+          for (int a = 0; a < 32; a++)
+            barrel.push_back(Vec3(float(rho * std::cos(2 * PI * a / 32) * IN), float(s * IN), float(rho * std::sin(2 * PI * a / 32) * IN)));
+        }
+        RefConst<Shape> roller = hull(barrel);
         for (int k = 0; k < n; k++) {
           double phi = 2 * PI * k / n, row = (k % 2 ? 1 : -1) * wh.width / 4;
           Vec local{wh.x + row, wh.y + ring * std::sin(phi), wh.z - ring * std::cos(phi)};
@@ -1431,8 +1458,11 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
                             at_world.GetZ() / IN, tangent, true, kg, 1.0, {}, L_ROBOT);
           w->things[rt].record = false;
           {
+            // A 2 g roller under a 6 kg robot: the solver needs it a little less twitchy than it really is - its turning
+            // inertia raised to 1e-6 kg m2 (~20x; as mass sideways that's 17 g against the robot's 5.7 kg)
             BodyLockWrite lock(w->physics.GetBodyLockInterface(), w->things[rt].id);
             lock.GetBody().SetAllowSleeping(false);
+            lock.GetBody().GetMotionProperties()->SetInverseInertia(Vec3::sReplicate(1.0e6f), Quat::sIdentity());
           }
           HingeConstraintSettings rh;
           rh.mSpace = EConstraintSpace::WorldSpace;
@@ -1441,6 +1471,8 @@ bool buildRobot(const std::string& shapes_path, std::string& error) {
           rh.mNormalAxis1 = rh.mNormalAxis2 = tangent * Vec3::sAxisZ();
           // A roller's bushing: the same drag rolling sideways as detail 1's ring, at the roller's radius
           rh.mMaxFrictionTorque = float(b.roller_drag * w->robot_mass * G / b.wheels.size() * roller_r * IN);
+          rh.mNumVelocityStepsOverride = 30;
+          rh.mNumPositionStepsOverride = 10;
           w->physics.AddConstraint(bi.CreateConstraint(&rh, w->things[t].id, w->things[rt].id));
         }
       }

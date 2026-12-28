@@ -36,6 +36,17 @@ drive.wheel =  5.43  4.75 1.375 2.75 0.78 right 18
 drive.wheel =  5.43 -4.75 1.375 2.75 0.78 right 18
 drive.ratio = 1.3333         # motor turns per wheel turn (48/36)
 drive.wheel_lb = 0.25        # GUESS: each wheel with its gear and axle
+drive.gear_efficiency = 0.95     # GUESS: spur gear train (36T motor gears, 36T idlers, 48T wheel gears), ~98% a mesh
+drive.rolling_resistance = 0.02  # GUESS: rubber rollers on foam tiles
+# What that makes (detail 1+; the V5 motor model is sim-engine.cpp's v5Torque, from VEX's published numbers):
+#   6 blue (600 rpm) motors, 3 a side (rw-config.cpp), 36T:48T -> wheels 450 rpm -> 2.75 in x pi x 7.5 rev/s = 64.8 in/s.
+#   The motor firmware holds 600 rpm up to 35% of stall torque (0.12 Nm a motor), far over the cruising drag (bearings:
+#   kS 0.4 V of 12 = 2.7 N; rolling: 0.02 x 55.6 N = 1.1 N) -> top speed 64.8 in/s, less ~1% tire slip.
+#   Launch: 6 x 0.35 Nm x 48/36 x 0.95 / 1.375 in = 76 N on 5.67 kg = 528 in/s2 (1.37 g) at the current limit - more
+#   than the tires hold (0.91 g = 350 in/s2), so they set it, up to 52 in/s where the motors' curve falls under 0.91 g;
+#   still 0.48 g at 99% speed -> 0 to 64.8 in/s in ~0.2 s.
+#   Turning in place at 10 V: the firmware's cap 500 rpm -> 54 in/s at the wheels, 5.43 in from the middle ->
+#   9.9 rad/s = 570 deg/s, less the rollers' scrub.
 drive.roller_drag = 0.1      # GUESS: an omni rolling sideways - its rollers' drag as a fraction of the weight on it
 drive.clearance_in = 0.25    # GUESS: chassis over the floor (the CAD's collision boxes are cut off here)
 # Tracking wheel pods (positions and sizes from rw-config.cpp; the CAD has no trackers)

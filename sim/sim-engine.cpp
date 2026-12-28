@@ -80,32 +80,52 @@ void enterStop(MotorState& m, int brake_mode) {
   m.holding = brake_mode == 2;
 }
 
-// V5 motors (linear torque-speed curve, torque capped by the current limit). Stall torque scales with the
-// cartridge: an 11 W motor makes 2.1 Nm at 100 rpm, a 5.5 W motor about half that
+// V5 Smart Motor (11 W), from VEX's published numbers (kb.vex.com, "Understanding V5 Smart Motor (11W) Performance";
+// per 100 rpm cartridge, the 200 / 600 rpm cartridges divide torque by 2 / 6 and multiply speed by 2 / 6):
+//   - stall torque 2.1 Nm: the current limit (2.5 A per motor with 8 or fewer motors) - a flat cap at low speed
+//   - the firmware holds rated speed (100 rpm) "until it reaches about 60% of peak power (12.75 W) or 35% of stall
+//     torque": 0.735 Nm at 100 rpm = 7.7 W = 60% of 12.75 W
+//   - underneath, a DC motor: torque falls straight from T0 at stall to 0 at W0, peak power T0 W0 / 4 = 12.75 W. The
+//     line through (100 rpm, 0.735 Nm): T0 = 3.97 Nm (1.89 x the 2.1 Nm cap), W0 = 122.7 rpm (1.227 x rated), its peak
+//     power at 61 rpm (the forum's measured "peak power around 60-65% of rated velocity"). Under the 2.1 Nm cap below
+//     57.8 rpm (58% of rated)
+// The brain's voltage command (+-12000 mV) is the PWM: the line moves with it, T0 (V/12 - w/W0), and the firmware's
+// speed cap with it, rated x V/12 - as long as the motor has the torque to hold it. A 5.5 W motor: half the torque
 const double CURRENT_LIMIT_A = 2.5;
-double stallNm(double watts, double free_rpm) { return (watts >= 8 ? 2.1 : 1.0) * 100.0 / free_rpm; }
+const double V5_T0 = 3.97 / 2.1;     // The motor line's stall torque, in current-limited stalls
+const double V5_W0 = 122.7 / 100.0;  // The motor line's free speed, in rated speeds
+const double V5_GOVERNOR = 20;       // The speed cap's stiffness: stalls of torque per rated speed of error
+double stallNm(double watts, double free_rpm) { return (watts >= 8 ? 2.1 : 1.05) * 100.0 / free_rpm; }
+
+// Torque (fraction of the current-limited stall) for this PWM (volts) at speed (fraction of rated)
+double v5Torque(double volts, double speed) {
+  double line = V5_T0 * (volts / 12.0 - speed / V5_W0);  // The windings at this PWM against back-EMF
+  double cap = volts / 12.0;                             // The firmware's speed cap
+  if (volts > 0) line = std::min(line, V5_GOVERNOR * (cap - speed));
+  else if (volts < 0) line = std::max(line, V5_GOVERNOR * (cap - speed));
+  return clampValue(line, -1, 1);
+}
 
 // The torque a motor makes, as a fraction of its stall torque, at this position and speed (motor degrees,
 // degrees/s). Also sets what it reports: applied voltage, current, torque
 double motorTorqueFraction(MotorState& m, double pos, double vel, double stall) {
-  double speed = vel / (m.free_rpm * 6.0);  // Fraction of free speed
+  double speed = vel / (m.free_rpm * 6.0);  // Fraction of rated speed
   double volts = 0, fraction = 0;
   if (m.mode == 1) {
     volts = m.command;
-    fraction = volts / 12.0 - speed;
+    fraction = v5Torque(volts, speed);
   } else if (m.mode == 2) {
-    // Velocity control: feed forward plus a correction
+    // Velocity control (the motor's own PID): feed forward plus a correction
     double target = m.command / 100.0;
     volts = clampValue(12.0 * target + 48.0 * (target - speed), -12, 12);
-    fraction = volts / 12.0 - speed;
+    fraction = v5Torque(volts, speed);
   } else if (m.stop_mode == 1) {
-    fraction = -speed;  // Brake: the windings shorted
+    fraction = clampValue(-V5_T0 * speed / V5_W0, -1, 1);  // Brake: the windings shorted
   } else if (m.stop_mode == 2) {
     // Hold: full power at 15 degrees off, damped
     volts = clampValue(12.0 * (m.hold_deg - pos) / 15.0 - 36.0 * speed, -12, 12);
-    fraction = volts / 12.0 - speed;
+    fraction = v5Torque(volts, speed);
   }
-  fraction = clampValue(fraction, -1, 1);
   m.applied_v = volts;
   m.current_a = std::fabs(fraction) * CURRENT_LIMIT_A;
   m.torque_nm = fraction * stall;
@@ -273,9 +293,9 @@ void takeDriveCommands() {
 }
 
 // Detail 1+: each side's motors turn its wheels through the gears (the wheels are bodies, gripping the tiles
-// themselves). Every motor on its own command, the same model as the mechanisms' motors. The gears' drag is the drive
-// model's: kS of dry friction (on the axles), and a drag growing with speed that leaves the drive model's top speed,
-// (12 - kS) / kV, at 12 V. Motor degrees per wheel radian
+// themselves). Every motor on its own command, the V5 motor model (v5Torque); the gear train passes
+// drive.gear_efficiency of it, its bearings drag with the drive model's kS (dry), and the tires roll against
+// drive.rolling_resistance of the weight on them. Motor degrees per wheel radian
 double drive_ratio = 1;
 void wheelDrive3d() {
   takeDriveCommands();
@@ -292,11 +312,9 @@ void wheelDrive3d() {
       m.current_a = taken.current_a;
       m.torque_nm = taken.torque_nm;
     }
-    torque *= side_gain[s] * (1 + gauss(real.error(real.accel_noise)));
-    double free_ips = free_rpm / 60.0 * robot.inches_per_motor_rev;
-    double viscous = std::max(0.0, side_model[s].kV * free_ips / 12 - 1);  // Of stall torque, at free speed
-    torque -= ports.size() * stall * drive_ratio * viscous * vel / (free_rpm * 6.0);
-    double drag = ports.size() * stall * drive_ratio * side_model[s].kS / 12;
+    torque *= robot.body.gear_efficiency * side_gain[s] * (1 + gauss(real.error(real.accel_noise)));
+    double rolling = robot.body.rolling_resistance * p3::robotMassKg() / 2 * 9.81 * robot.body.wheels[0].diameter / 2 * M_PER_IN;
+    double drag = ports.size() * stall * drive_ratio * side_model[s].kS / 12 + rolling;
     p3::driveSide(s, torque, drag);
   }
 }

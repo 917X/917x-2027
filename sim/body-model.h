@@ -82,6 +82,8 @@ struct BodyModel {
   double drive_ratio = 0;       // Motor turns per wheel turn (0: from the robot code, as the force model does)
   double ground_clearance_in = 0.25;  // Chassis bottom over the wheels' bottoms (the CAD's loose boxes reached the floor)
   double roller_drag = 0.1;     // An omni wheel rolling sideways: its rollers' drag, as a fraction of the weight on it
+  double gear_efficiency = 0.95;     // Of the motors' torque the gear train passes to the wheels
+  double rolling_resistance = 0.02;  // The tires rolling on the tiles: drag as a fraction of the weight on them
   // Tracking wheel pods (positions from the robot code): wheel, spring, arm
   double pod_spring_lbf = 1.5;  // How hard the spring holds the wheel down
   double pod_arm_in = 2.0;      // From its hinge to its wheel's axle
@@ -192,6 +194,8 @@ inline bool loadBodyModel(const char* path, BodyModel& b) {
       else if (key == "drive.ratio") b.drive_ratio = v;
       else if (key == "drive.clearance_in") b.ground_clearance_in = v;
       else if (key == "drive.roller_drag") b.roller_drag = v;
+      else if (key == "drive.gear_efficiency") b.gear_efficiency = v;
+      else if (key == "drive.rolling_resistance") b.rolling_resistance = v;
       else if (key == "pod.spring_lbf") b.pod_spring_lbf = v;
       else if (key == "pod.arm_in") b.pod_arm_in = v;
       else if (key == "pod.lb") b.pod_lb = v;
