@@ -303,6 +303,10 @@ class Contacts final : public ContactListener {
     // A held pin rides in the claw - it doesn't push against the robot holding it. (Welded to the claw and pushing on
     // the chassis, it made forces inside the robot from nothing: one spun the robot at 800 deg/s and tipped it over)
     int ta = thingOf(a.GetID()), tb = thingOf(b.GetID());
+    // The toggler's flaps are thin plastic: swept against the wall's top edge they bend over it instead of jamming
+    if (w->toggler >= 0 && ta >= 0 && tb >= 0 && (ta == w->toggler || tb == w->toggler) &&
+        w->things[ta == w->toggler ? tb : ta].kind == K_WALL)
+      return ValidateResult::RejectContact;
     for (int carried : {w->held, w->held_cup}) {
       if (carried < 0) continue;
       int other = ta == carried ? tb : (tb == carried ? ta : -2);
