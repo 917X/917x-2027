@@ -31,8 +31,8 @@ constexpr double GOAL_TOP = 3.23;
 // The (yellow) combos standing in our quadrant: south of goal 1 (its level 2), on the diagonal between the red goals
 // (its level 3), north of goal 1 (goal 2's level 2).  The blue/red ones at (0, -23.5) and (23.5, 0) aren't ours
 constexpr double NORTH_COMBO_X = 23.5, NORTH_COMBO_Y = -23.5;
-constexpr double SOUTH_COMBO_X = 24.5, SOUTH_COMBO_Y = -68.6;
-constexpr double DIAGONAL_COMBO_X = 47.1, DIAGONAL_COMBO_Y = -49.1;
+constexpr double SOUTH_COMBO_X = 23.55, SOUTH_COMBO_Y = -68.6;
+constexpr double DIAGONAL_COMBO_X = 47.1, DIAGONAL_COMBO_Y = -50.1;
 // The south combo stands 1.6 in off the south wall between two bare Cups, 21.5 in south of goal 1: turning in place
 // near it, a corner (9.9 in out) sweeps goal 1's base, the wall or a Cup.  So it's grabbed from the north-north-west
 // (steeper, a front corner meets the wall), backed straight out onto goal 1's row west of it (SOUTH_CARRY), turning a
@@ -48,15 +48,25 @@ constexpr double CUPPED_GRIP_UP_IN = 2.0;
 // (simulator, 20 seeds: Pins 7.2-8.6 in out when the claw closed)
 constexpr double GRAB_SEEK_IN = 1.5, GRAB_SEEK_MAX_IN = 3.5, GRAB_CREEP_V = 3, GRAB_CREEP_V_PER_DEG = 0.1;
 constexpr int32_t GRAB_SEE_MM = 45;
+// The ground pin (the diagonal combo): this much further in than the sensor or GRAB_SEEK_MAX_IN would stop it
+constexpr double DIAGONAL_GRAB_MORE_IN = 1;
+constexpr double DIAGONAL_GRAB_LOWER = 40;  // and the lift this much lower than the other pickups (sensor degrees)
+// Slower than GRAB_BLOCKED_IPS for GRAB_BLOCKED_MS, it's against the wall and as close as it gets: it closes.  At the
+// south wall it stopped with the Pin 78-86 mm off, never under GRAB_SEE_MM, and pushed there (runs 35-36, Dec 30).  The
+// diagonal combo, closed on at 86 mm, was held (run 34)
+constexpr double GRAB_BLOCKED_IPS = 1;
+constexpr int GRAB_BLOCKED_MS = 150;
+constexpr uint32_t GRAB_CREEP_MAX_MS = 1000;  // creeping this long, it closes anyway: blocked at the wall, it pushed there until
+                                              // the end of auton (run 32, Dec 30)
 // (Backing out to (8, -47), the real robot got stuck on goal 1.  Much further west than this it's over 20 deg off the way
 // it grabbed, and turns by the wall instead of backing)
-constexpr double SOUTH_CARRY_X = 7, SOUTH_CARRY_Y = -49;
+constexpr double SOUTH_CARRY_X = 7, SOUTH_CARRY_Y = -50;
 // The diagonal combo's grabbed from the west-north-west, from the west of goal 1 round its north side (DIAGONAL_VIA,
 // handed off DIAGONAL_VIA_CHAIN_IN out still at speed - 1 V/in slows it only in the last 12 in).  South of goal 1,
 // between it and the south combo's Cups, it'd have 1.7 in either side.  Along the diagonal (135) the line runs over the north combo; under ~120 it comes
 // within the robot's half-width of goal 1.  Clear of goal 1's base by 1.4 in, of the north combo by 2 in
 // (125 with the combo at y -47.1; 2 in further south, 130 clears goal 1's base by the same)
-constexpr double DIAGONAL_GRAB_HEADING = 130;
+constexpr double DIAGONAL_GRAB_HEADING = 132;
 constexpr double DIAGONAL_GRAB_V = 9;  // driving in to it, instead of TRAVEL_V (12)
 constexpr double DIAGONAL_VIA_X = 18, DIAGONAL_VIA_Y = -36;
 constexpr double DIAGONAL_VIA_V_PER_IN = 1, DIAGONAL_VIA_CHAIN_IN = 4;
@@ -75,6 +85,8 @@ constexpr double LOADER_PIN_Y = -68.34;  // its match load
 constexpr double LANE_ENTRY_Y = -51;
 constexpr double LANE_ENTRY_CHAIN_IN = 2;
 constexpr double LANE_TURN_DONE_DEG = 15;
+// To the lane and the turn there, gentler than TRAVEL_V: at 12 V it jerked (run 56, Dec 30)
+constexpr double TO_LANE_V = 9, LANE_TURN_V = 8;
 constexpr int LOADER_EASE_MS = 60;
 constexpr double LOADER_LIFT_OUT_IN = 0.75;
 constexpr int LOADER_LIFT_OUT_MS = 300;
@@ -93,7 +105,9 @@ constexpr int TOP_LEVEL = 6;
 // From this level the arm swings up (ARM_UP): level 5's hover is at the top of the lift's travel (~28.8 in, less in
 // practice) - the lift took 1.4 s to get there and the robot stopped short waiting for it.  With the arm, it needs
 // 10.5 in less
-constexpr int ARM_UP_LEVEL = 5;
+// (From 3, as the driver's front levels: on the robot, arm down, the lift crawled over ~1300 and jammed at 1712 on its
+// way to level 3's 2175, and the robot stopped short of goal 1 waiting for it.  Arm up, level 3 hovers under 900)
+constexpr int ARM_UP_LEVEL = 3;
 bool armUpFor(int level) { return level >= ARM_UP_LEVEL; }
 
 // ---------------------------------------------------------------------------
@@ -120,17 +134,22 @@ constexpr double LIFT_OFFSET = 100;
 // tilted down too much on the real robot
 constexpr double ARM_FRONT = 50;
 constexpr double ARM_PRELOAD = 42;  // the same for the first pin, a little lower
+constexpr double ARM_WALL_PIN = 107;  // the same scoring the wall pin (level 2), a little higher
 // The opening's swing from the back stop to the front, out of 127 (Lift's own is 50).  Too low, the arm stops on the way
 // over and homing takes that for the front stop: every arm angle after it is off
 constexpr int ARM_SWING_POWER = 35;
 constexpr int ARM_SWING_WAIT_MS = 2000;  // the preload waits this long short of the goal for it to finish
 constexpr double ARM_UP = 328;            // the front top levels' arm angle...
+constexpr double ARM_UP_CLAW_DEG = 190;   // ...past this on its way up, the claw's tilt piston goes over (halfway).  As the arm
+                                          // set off, it flicked the combo's Cup off
+constexpr double ARM_UP_NEAR_DEG = 40;    // ...within this under it, high enough to drive in
 constexpr double ARM_UP_RAISE = 10.5;     // ...raises the claw this much.  CAD: 11.5, the simulator's arm sags 1 in
 constexpr double DROP_CLEARANCE = 0.5;    // let go with the piece this far over where it nests - it drops on
 constexpr double HOVER_IN = 5;            // a combo comes in this much higher, its Cup 1.85 in over the stack's top Pin (the
                                           // Cup's bottom sinks 3.15 over it), and lowers on once it's over it.  At 0.45 in over
                                           // (3.6), a high level's Cup caught the Pin on the way in and tipped the claw
 constexpr int LIFT_WAIT_MAX_MS = 400;     // stopped short of a goal waiting for the lift this long, it goes in anyway
+constexpr double LIFT_CLEAR_DEG = 130;    // within this under a goal's hover it's high enough to drive in (HOVER_IN clears by 1.85 in)
 constexpr double LIFT_READY_DEG = 60;     // the lift within this of its target counts as there
 // Driving at speed the lift stays under this - backing up the lane at 12 V with it at 24 in and the arm up, the robot
 // went over backwards.  The rest of the way once it's RAISE_AT_IN from letting go
@@ -175,24 +194,34 @@ constexpr double LIFT_WAIT_IN = 6;  // a line drive onto a stack waits this far 
 // PLACE_V_PER_IPS of it, plus PLACE_KP of what it's short - braking, past it).  Linear (LINE_V_PER_IN) crawls: its
 // last 5 in took 0.8 s.  Volts on a sqrt of what's left didn't brake: off a long carry at 30 in/s it went 1.3 in past
 constexpr double PLACE_DECEL_IPS2 = 60, PLACE_V_PER_IPS = 0.28, PLACE_KP = 0.5;
+// With the arm up, gentler: at 12 V and 60 the drive onto goal 1's level 3 was jerky and tipped the robot as it stopped
+// (8 V and 35 still hit it at 18-25 in/s, run 50, Dec 30)
+constexpr double ARM_UP_PLACE_V = 6, ARM_UP_PLACE_DECEL_IPS2 = 18;
+// The wall pin (level 2) the same: at 12 V and 60 it was still doing 14 in/s at the goal (run 45, Dec 30) and
+// shook the arm down
+constexpr double WALL_PIN_PLACE_V = 7, WALL_PIN_PLACE_DECEL_IPS2 = 25;
+// The bare Pin onto goal 2 (level 1) too: it hit goal 2 at about 40 in/s (run 50)
+constexpr double BARE_PIN_PLACE_V = 7, BARE_PIN_PLACE_DECEL_IPS2 = 25;
 // Stopping this short of reach on a combo: the front plate (0.7 in up, 7.7 in out) meets its Cup with the Pin 9.2 in
 // out - pushed further, the Cup slides out from under the Pin.  Still in the jaws (6-9.8 in out), which pull it in
 constexpr double GRAB_SHORT_IN = 1.5;
 // In along the lane, holding 180: full speed while it can still slow to LOADER_CONTACT_IPS at contact braking at
-// LOADER_DECEL_IPS2, braking LOADER_BRAKE_V_PER_IPS past that; LOADER_V at most once LOADER_V_FROM_IN out.  Into the
+// LOADER_DECEL_IPS2, LOADER_KP on what it's off that; LOADER_V at most once LOADER_V_FROM_IN out.  Into the
 // loader at 30 ips (dropping the volts didn't slow it) the claw shoved 0.5-0.9 in past contact and once took the Pin
 // without its Cup; ~18 ips (5 V) stops at contact
-constexpr double LOADER_V = 5, LOADER_V_FROM_IN = 2, LOADER_MAX_V = 12;
+// (Slowed Dec 30: at 12 V, 18 and 80 the real robot came down the lane at 40+ ips and shoved on past the Pin, runs 49-51)
+constexpr double LOADER_V = 5, LOADER_V_FROM_IN = 2, LOADER_MAX_V = 6;
 // (At 150 in/s/s and 1 V/ips it didn't brake: in at 31-42 ips)
-constexpr double LOADER_CONTACT_IPS = 18, LOADER_DECEL_IPS2 = 80, LOADER_V_PER_IPS = 0.28, LOADER_BRAKE_V_PER_IPS = 2;
+constexpr double LOADER_CONTACT_IPS = 10, LOADER_DECEL_IPS2 = 40, LOADER_V_PER_IPS = 0.28, LOADER_KP = 0.25;
+constexpr double LOADER_SLEW_V = 0.4;  // the volts change at most this much every 10 ms
 // Steering onto the lane's line, LOADER_LOOKAHEAD_IN out, never more than LOADER_MAX_LEAN_DEG off 180, damped by the
 // turn rate.  (At 0.15 V/deg and 6 in, still drifting east from the turn it got in 0.3-0.6 in off the lane: the jaws
 // then pulled the combo sideways into the chute's wall.  At 0.3 V/deg and 4 in, undamped, it swung to 8 deg and met the
 // chute with its corner 1.3 in short)
 constexpr double LOADER_V_PER_DEG = 0.25, LOADER_V_PER_DPS = 0.02;
 constexpr double LOADER_LOOKAHEAD_IN = 5, LOADER_MAX_LEAN_DEG = 4;
-constexpr double LOADER_STILL_IPS = 4;  // ...until it's slower than this for LOADER_STILL_MS (the wheels slip against
-constexpr int LOADER_STILL_MS = 40;     // it; pressed, the odometry jitters ~0.1 in)
+constexpr double LOADER_STILL_IPS = 2.5;  // ...until it's slower than this for LOADER_STILL_MS (the wheels slip against
+constexpr int LOADER_STILL_MS = 60;     // it; pressed, the odometry jitters ~0.1 in)
 constexpr double BACK_OFF_IN = 6;
 constexpr double BACK_OFF_V_PER_IN = 1.5;
 constexpr double BACK_OFF_CHAIN_IN = 0.5;  // handing off this close to the end
@@ -213,27 +242,48 @@ constexpr double PRELOAD_BACK_OFF_IN = 8;  // off the preload: turning, its corn
 constexpr double PULL_OUT_IN = 8;  // clear of the loader before the lift goes up - 4 in, the combo jammed under its top
 constexpr double PULL_OUT_V_PER_IN = 2;  // chained, it needn't slow: at 0.5 V/in its 6 in took 0.7 s
 constexpr double LEAVE_STACK_IN = 3;     // straight off a stack before turning: the open jaws are round its Pin...
-constexpr double LEAVE_STACK_V_PER_IN = 4;  // ...quickly: chained, it needn't slow
+constexpr double LEAVE_STACK_V_PER_IN = 2;  // (4 V/in shot off at 35 ips, then slowed to 12 to line up on the lane, run 56)
 
 // Into a goal, the aligner on the front stops the robot: it drives PRESS_IN further in than the drawing says, and once
 // it's pressed against the goal - within PRESS_NEAR_IN of the end, slower than PRESS_IPS for PRESS_MS - it lowers and
 // lets go.  It never backs off to try again
 constexpr double PRESS_IN = 2;
-constexpr double SECOND_PIN_NORTH_IN = 4;       // goal 1's level 2 goes on this far toward y = 0, like the preload...
-constexpr double SECOND_PIN_FORWARD_IN = 5;  // ...and this much further in again
-constexpr double THIRD_PIN_NORTH_IN = -2;       // goal 1's level 3: this far toward y = 0 (minus: toward the wall)
+// The first match load, onto goal 1's level 4: this much further into the goal, and to the robot's left
+constexpr double FIRST_LOAD_FORWARD_IN = 1, FIRST_LOAD_LEFT_IN = 0.5;
+constexpr double SECOND_PIN_NORTH_IN = 1.2;     // goal 1's level 2 goes on this far toward y = 0, like the preload...
+// ...and it stops this far in, on top of PRESS_IN: at -2.3 that's 0.3 in short of where the drawing says.  Pushing until
+// it was pressed went too far, -2.7 not far enough
+constexpr double SECOND_PIN_FORWARD_IN = -2.3;
+constexpr double THIRD_PIN_NORTH_IN = -3.8;       // goal 1's level 3: this far toward y = 0 (minus: toward the wall)
+// ...and it stops this far in, on top of PRESS_IN: 1.1 in past where the drawing says.  At 1.5 it hit the goal,
+// which holds it 0.85 in past, and pushed on it for 0.7 s (run 43, Dec 30)
+constexpr double THIRD_PIN_FORWARD_IN = -0.9;
 constexpr double PRESS_NEAR_IN = 1;  // (counted from where the drawing says, not PRESS_IN further in)
 constexpr double PRESS_IPS = 1;
 constexpr int PRESS_MS = 200;
+// Stopped by the goal further out than that (slower than GOAL_BLOCKED_IPS for GOAL_BLOCKED_MS, within
+// GOAL_BLOCKED_NEAR_IN): lets go there.  It pushed on the goal until the 4 s timeout instead (runs 45-50, Dec 30).
+// Not the preload
+constexpr double GOAL_BLOCKED_NEAR_IN = 9, GOAL_BLOCKED_IPS = 1.5;
+constexpr int GOAL_BLOCKED_MS = 300;
 
 constexpr int RESET_READINGS = 6;
 constexpr int SETTLE_MS = 100;  // on the stack, before letting go
 constexpr int RELEASE_MS = 120;  // the old route's lift.scoreReleaseTime
 constexpr int GRIP_MS = 150;    // claw closed on a combo, before pulling away
-constexpr int LOADER_TIMEOUT_MS = 1500;
+constexpr int LOADER_TIMEOUT_MS = 2000;
 // Stopped this close to contact (or closer) counts as against the loader; y is set from it within LOADER_SET_Y_IN.
 // At 1 in, stopped short on a dropped piece, y was set 0.9 in wrong and the next piece missed
 constexpr double LOADER_NEAR_IN = 1.5, LOADER_SET_Y_IN = 1.0;
+// Past the loader, which it can't be: wheels slipping against it ran y up to 7.7 in on (runs 45-50, Dec 30), and it then
+// hit goal 2 at speed.  Set from it this far past too
+constexpr double LOADER_PAST_Y_IN = 10;
+// Going into the loader it closes the claw and stops as soon as the claw's sensor reads under LOADER_SEE_MM for LOADER_SEE_MS: driving on
+// until the loader stopped it, it went ~2 in past that and lost the Pin (85 mm once closed, runs 49 and 51, Dec 30).  (At 50 it missed one that only got to 56, run 56.)
+// Stopped there, the Pin's about LOADER_SEE_OUT_IN out.  Never seen, it still stops on the loader
+constexpr int LOADER_SEE_MM = 65, LOADER_SEE_MS = 20;
+constexpr double LOADER_SEE_OUT_IN = 9.7;
+constexpr double LOADER_SEE_WITHIN_IN = 6;  // only this close to contact
 constexpr int OFF_WALL_MS = 150;  // backing off the wall: at 12 V before the toggler comes up
 constexpr int OPENING_PRESS_MS = 300;  // pressing the wall at the start, the toggler down
 constexpr double OPENING_V_PER_IN = 0.7, OPENING_SLIDE_IN = 1.5;  // back onto goal 1's row, slowing from 17 in out
@@ -321,6 +371,7 @@ struct LineOptions {
   int timeoutMs = 3000;
   double pressIn = 0;        // onto a goal: the end's this much further in than it should get.  The press is noticed from
                              // PRESS_NEAR_IN short of where it should get
+  bool stopThere = false;    // onto a goal: stops at the end (pressIn and all), not once it's pressed
   bool waitForLift = false;  // stops LIFT_WAIT_IN short until the lift's there (and stalls count)
   bool chain = false;        // done chainIn out, still moving - the next move takes over
   double chainIn = CHAIN_IN;
@@ -339,8 +390,9 @@ void lineDrive(double tx, double ty, double heading, double reach, LineOptions o
   double ux = std::sin(rad(heading)), uy = std::cos(rad(heading));
   uint32_t start = pros::millis();
   double lastHeading = getInertialHeading();
-  int settledMs = 0, pressedMs = 0, liftWaitMs = 0;
+  int settledMs = 0, pressedMs = 0, blockedMs = 0, liftWaitMs = 0;
   const char* ended = "out of time";
+  bool clawToTilt = false;  // the arm's going up, the claw's piston still to go over
   bool onEnd = false, raised = false, readied = false, lowered = false, frozen = false;
   uint32_t loweredAt = 0, frozenAt = 0;
   double aim = 0;
@@ -348,14 +400,23 @@ void lineDrive(double tx, double ty, double heading, double reach, LineOptions o
   while (pros::millis() - start < static_cast<uint32_t>(o.timeoutMs)) {
     double dx = tx - x_pos, dy = ty - y_pos;
     double left = dx * ux + dy * uy - reach;  // along the line
+    // Stopping at a set point in a goal: straight to it.  4.7 in off the line, along it stopped the claw 1.2 in short
+    if (o.stopThere) left = std::hypot(dx, dy) - reach;
     double off = dx * uy - dy * ux;           // the line is this far to the robot's right
     if (o.raiseLevel && !raised && left < RAISE_AT_IN) {
       liftTo(comboHoverHeight(o.raiseLevel) + o.raiseExtra);
       if (armUpFor(o.raiseLevel)) {
         lift.setPivot(ARM_UP);
-        clawPivotPiston.set(false);  // flat with the arm up, as Lift's front levels 3-6 have it
+        clawToTilt = true;
+      } else if (o.raiseLevel == 2) {
+        // After liftTo(): it drops an arm angle set just before it.  readyToGrab() puts it back to ARM_FRONT
+        lift.setPivot(ARM_WALL_PIN);
       }
       raised = true;
+    }
+    if (clawToTilt && lift.armAngle() > ARM_UP_CLAW_DEG) {
+      clawPivotPiston.set(false);  // flat with the arm up, as Lift's front levels 3-6 have it
+      clawToTilt = false;
     }
     if (o.readyAfterIn >= 0 && !readied && std::hypot(x_pos - startX, y_pos - startY) > o.readyAfterIn) {
       readyToGrab();
@@ -365,7 +426,15 @@ void lineDrive(double tx, double ty, double heading, double reach, LineOptions o
     double going = left;  // what it drives on: short of the stack until the lift's up
     // (Not once it's lowering: the lift's on its way down then, and it stopped where it was, 0.8 in short)
     bool waitOver = liftWaitMs >= LIFT_WAIT_MAX_MS;
-    if (o.waitForLift && !lowered && !waitOver && !liftThere()) going = std::min(left, std::max(0.0, left - std::max(LIFT_WAIT_IN, o.pressIn + 0.5)));
+    bool liftClear = liftThere() || (o.lowerTo < 0 && lift.height() > lift.targetHeight() - LIFT_CLEAR_DEG);
+    // The arm's still on its way up: the piece is under where it should be
+    if (raised && !lowered && armUpFor(o.raiseLevel) && lift.armAngle() < ARM_UP - ARM_UP_NEAR_DEG) liftClear = false;
+    if (o.waitForLift && !lowered && !waitOver && !liftClear) going = std::min(left, std::max(0.0, left - std::max(LIFT_WAIT_IN, o.pressIn + 0.5)));
+    // Stopping at a set point in the goal, not pressed: turning onto the target there would fight the aligner
+    if (o.waitForLift && (o.stopThere || o.pressIn < 0) && going == left && left < LINE_DONE_IN) {
+      ended = "stopped there";
+      break;
+    }
     // Never shorter than the reach: at the end it aims at (tx, ty) itself, so what it holds is over it even if the
     // robot's still a little off the line.  Backing up, the robot gets onto the line turning the other way
     double lookahead = std::clamp(std::fabs(left) * LOOKAHEAD_PER_IN, std::max(LOOKAHEAD_MIN_IN, reach),
@@ -411,6 +480,9 @@ void lineDrive(double tx, double ty, double heading, double reach, LineOptions o
       }
     }
 
+    // The wall pin's last inch: the aligner has the goal, steering against it jiggled the robot
+    if (o.stopThere && o.raiseLevel == 2 && going == left && left < PRESS_NEAR_IN) turn = 0;
+
     // Lowering onto the stack, the jaws are round its Pin: turning now only drags it (aiming 2 deg off, it pushed the
     // floor volts against the stack for 1.8 s).  Once it's on the end it holds still, brakes on: the stack it's lowering
     // onto turned it 5 deg (0.8 in at the claw), and pushed it back off the end into the floor volts
@@ -437,11 +509,18 @@ void lineDrive(double tx, double ty, double heading, double reach, LineOptions o
       break;
     }
     // Pressed into the goal (waitForLift: only going onto one)
-    bool pressed = o.waitForLift && !lowered && going == left && left < PRESS_NEAR_IN + o.pressIn &&
+    bool pressed = o.waitForLift && !lowered && going == left && left < PRESS_NEAR_IN + std::max(0.0, o.pressIn) &&
                    std::fabs(aim) < TURN_FIRST_DEG && odom_speed_ips < PRESS_IPS && std::fabs(rate) < SETTLED_DPS;
     pressedMs = pressed ? pressedMs + 10 : 0;
     if (pressedMs >= PRESS_MS) {
       ended = "pressed";
+      break;
+    }
+    bool blocked = o.waitForLift && o.raiseLevel > 0 && !lowered && going == left && left < GOAL_BLOCKED_NEAR_IN &&
+                   std::fabs(aim) < TURN_FIRST_DEG && odom_speed_ips < GOAL_BLOCKED_IPS;
+    blockedMs = blocked ? blockedMs + 10 : 0;
+    if (blockedMs >= GOAL_BLOCKED_MS) {
+      ended = "blocked";
       break;
     }
     if (frozen)
@@ -451,11 +530,13 @@ void lineDrive(double tx, double ty, double heading, double reach, LineOptions o
     pros::delay(10);
   }
   stopChassis(pros::MotorBrake::hold);
+  if (clawToTilt) clawPivotPiston.set(false);  // the arm never got that far
   if (o.waitForLift) {
     // How each drive into a goal ended.  left: to where it should get, without the extra pressIn
     char note[140];
     snprintf(note, sizeof(note), "%s: %.1f in left, lift wait %d ms, x %.1f y %.1f h %.0f, lift %.0f of %.0f, %d ms", ended,
-             (tx - x_pos) * ux + (ty - y_pos) * uy - reach - o.pressIn, liftWaitMs, x_pos, y_pos, getInertialHeading(),
+             (o.stopThere ? std::hypot(tx - x_pos, ty - y_pos) : (tx - x_pos) * ux + (ty - y_pos) * uy) - reach - o.pressIn,
+             liftWaitMs, x_pos, y_pos, getInertialHeading(),
              lift.height(), lift.targetHeight(), static_cast<int>(pros::millis() - start));
     telemetry.log("GOAL", note);
     printf("GOAL %s\n", note);
@@ -491,9 +572,20 @@ void placeOnGoal(double goalX, double goalY, double heading, double reach, doubl
                  double raiseExtra = 0, double forwardIn = 0) {
   LineOptions o;
   o.pressIn = PRESS_IN + forwardIn;
+  o.stopThere = forwardIn < 0;
   o.maxV = TRAVEL_V;
   // (Not the preload - raiseLevel 0: held low, it rode up goal 1's base arriving quicker and let go 5.4 in over)
   if (raiseLevel > 0) o.brakeDecel = PLACE_DECEL_IPS2;
+  if (armUpFor(raiseLevel)) {
+    o.maxV = ARM_UP_PLACE_V;
+    o.brakeDecel = ARM_UP_PLACE_DECEL_IPS2;
+  } else if (raiseLevel == 2) {
+    o.maxV = WALL_PIN_PLACE_V;
+    o.brakeDecel = WALL_PIN_PLACE_DECEL_IPS2;
+  } else if (raiseLevel == 1) {
+    o.maxV = BARE_PIN_PLACE_V;
+    o.brakeDecel = BARE_PIN_PLACE_DECEL_IPS2;
+  }
   o.timeoutMs = 4000;
   o.waitForLift = true;
   o.raiseLevel = raiseLevel;
@@ -604,13 +696,14 @@ void toLoaderLane() {
   claw.open();
   LineOptions across;
   across.chain = true;
+  across.maxV = TO_LANE_V;
   across.chainIn = LANE_ENTRY_CHAIN_IN;
   across.readyAfterIn = BACK_OFF_READY_IN;
   double toLane = bearingTo(LANE_X, LANE_ENTRY_Y);
   if (std::fabs(std::remainder(toLane - getInertialHeading(), 360)) > 90) toLane += 180;
   lineDrive(LANE_X, LANE_ENTRY_Y, toLane, 0, across);
   readyToGrab();
-  turnTo(180, LANE_TURN_DONE_DEG, TRAVEL_V);
+  turnTo(180, LANE_TURN_DONE_DEG, LANE_TURN_V);
 }
 
 // Facing about 180 on the lane: in along it until it stops near stopY (y is then stopY), off the throttle, close on
@@ -618,7 +711,8 @@ void toLoaderLane() {
 // floor.  See LANE_ENTRY_Y
 void pressIntoLoader(double stopY, double liftOutIn) {
   uint32_t start = pros::millis();
-  int stillMs = 0;
+  int stillMs = 0, seenMs = 0;
+  double lastV = 0;
   bool against = false;
   double lastHeading = getInertialHeading();
   while (pros::millis() - start < LOADER_TIMEOUT_MS) {
@@ -631,24 +725,39 @@ void pressIntoLoader(double stopY, double liftOutIn) {
     lastHeading = now;
     double hold = std::remainder(want - now, 360) * LOADER_V_PER_DEG - rate * LOADER_V_PER_DPS;
     double canStop = std::sqrt(LOADER_CONTACT_IPS * LOADER_CONTACT_IPS + 2 * LOADER_DECEL_IPS2 * std::max(0.0, left));
-    double v = odom_speed_ips < canStop
-                   ? LOADER_MAX_V
-                   : LOADER_V_PER_IPS * canStop - LOADER_BRAKE_V_PER_IPS * (odom_speed_ips - canStop);
-    if (left < LOADER_V_FROM_IN) v = std::min(v, LOADER_V);
-    v = std::max(v, -LOADER_MAX_V);
+    // Smoothly toward canStop.  (Full volts under it and 2 V/ips of braking over it switched back and forth on the
+    // speed's noise, and jerked: run 56)
+    double v = LOADER_V_PER_IPS * canStop + LOADER_KP * (canStop - odom_speed_ips);
+    v = std::clamp(v, -LOADER_MAX_V, left < LOADER_V_FROM_IN ? LOADER_V : LOADER_MAX_V);
+    v = std::clamp(v, lastV - LOADER_SLEW_V, lastV + LOADER_SLEW_V);
     bool clawDown = lift.height() < LOADER_CLAW_DOWN_DEG + LIFT_OFFSET &&
                     std::fabs(lift.armAngle() - ARM_FRONT) < LOADER_ARM_DOWN_DEG;
     if (!clawDown && left < LOADER_CLAW_WAIT_IN) v = 0;
+    lastV = v;
     driveChassis(v + hold, v - hold);
     pros::delay(10);
     // Stopped only counts near the loader (and moving in): turned toward it, it starts from nearly still
     stillMs = clawDown && left < LOADER_NEAR_IN && odom_speed_ips < LOADER_STILL_IPS ? stillMs + 10 : 0;
+    int32_t mm = clawDistance.get();
     if (stillMs >= LOADER_STILL_MS) {
       against = true;
       break;
     }
+    seenMs = clawDown && left < LOADER_SEE_WITHIN_IN && mm > 0 && mm < LOADER_SEE_MM ? seenMs + 10 : 0;
+    if (seenMs >= LOADER_SEE_MS) {
+      claw.close();
+      telemetry.log("CLAW", "loader: pin seen at %d mm - closing", static_cast<int>(mm));
+      stopY = LOADER_PIN_Y + LOADER_SEE_OUT_IN;  // y is set from there, not from contact
+      against = true;
+      break;
+    }
   }
-  if (against && std::fabs(y_pos - stopY) < LOADER_SET_Y_IN) y_pos = stopY;
+  if (against && y_pos - stopY < LOADER_SET_Y_IN && stopY - y_pos < LOADER_PAST_Y_IN) {
+    char note[64];
+    snprintf(note, sizeof(note), "loader: y %.1f set to %.1f", y_pos, stopY);
+    telemetry.log("POSE", note);
+    y_pos = stopY;
+  }
   stopChassis(pros::MotorBrake::hold);
   pros::delay(LOADER_EASE_MS);
   claw.close();
@@ -670,14 +779,16 @@ bool grabMatchLoad() {
 
 // Back out of the loader gently, handing off still rolling, and on - turning toward the goal - straight onto the
 // stack on the goal at (goalX, goalY) as `level`
-void stackMatchLoad(double goalX, double goalY, int level) {
+// forwardIn, leftIn: this much further into the goal, and to the robot's left as it drives in
+void stackMatchLoad(double goalX, double goalY, int level, double forwardIn = 0, double leftIn = 0) {
   LineOptions out;
   out.maxV = LOADER_PULL_OUT_V;
   out.vPerIn = PULL_OUT_V_PER_IN;
   out.chain = true;
   out.timeoutMs = 1000;
   lineDrive(x_pos, y_pos + PULL_OUT_IN, 180, 0, out);  // straight back out, not steering onto the lane
-  carryOnto(goalX, goalY, level);
+  double h = rad(bearingTo(goalX, goalY));
+  carryOnto(goalX - leftIn * std::cos(h), goalY + leftIn * std::sin(h), level, 0, forwardIn);
 }
 
 // ---------------------------------------------------------------------------
@@ -785,20 +896,35 @@ void passThrough(double x, double y, bool backwards = false) {
 // A combo standing on the field: in along `heading` at speed to GRAB_SEEK_IN short of the usual stop, then on at
 // GRAB_CREEP_V holding the heading until the claw's sensor sees its Pin (GRAB_SEE_MM) or it's GRAB_SEEK_MAX_IN on, and
 // close.  true if it's in the claw
-bool grabSensed(double x, double y, double heading, double maxV = TRAVEL_V) {
+// moreIn: on this much further than that before closing
+bool grabSensed(double x, double y, double heading, double maxV = TRAVEL_V, double moreIn = 0) {
   LineOptions o;
   o.maxV = maxV;
   o.chain = true;
   lineDrive(x, y, heading, REACH + GRAB_SHORT_IN + GRAB_SEEK_IN, o);
   double hold = bearingTo(x, y), startX = x_pos, startY = y_pos;
-  for (int32_t mm = clawDistance.get();
-       std::hypot(x_pos - startX, y_pos - startY) < GRAB_SEEK_MAX_IN && (mm <= 0 || mm > GRAB_SEE_MM);
-       mm = clawDistance.get()) {
+  uint32_t creepStart = pros::millis();
+  int blockedMs = 0;
+  double stopAt = GRAB_SEEK_MAX_IN + moreIn;  // creeps this far, less once the sensor sees the Pin
+  bool seen = false;
+  while (pros::millis() - creepStart < GRAB_CREEP_MAX_MS && blockedMs < GRAB_BLOCKED_MS) {
+    double gone = std::hypot(x_pos - startX, y_pos - startY);
+    int32_t mm = clawDistance.get();
+    if (!seen && mm > 0 && mm <= GRAB_SEE_MM) {
+      seen = true;
+      stopAt = std::min(stopAt, gone + moreIn);
+    }
+    if (gone >= stopAt) break;
     double turn = std::remainder(hold - getInertialHeading(), 360) * GRAB_CREEP_V_PER_DEG;
     driveChassis(GRAB_CREEP_V + turn, GRAB_CREEP_V - turn);
+    blockedMs = odom_speed_ips < GRAB_BLOCKED_IPS ? blockedMs + 10 : 0;
     pros::delay(10);
   }
   stopChassis(pros::MotorBrake::hold);
+  if (blockedMs >= GRAB_BLOCKED_MS)
+    telemetry.log("CLAW", "pickup blocked - closing");
+  else if (pros::millis() - creepStart >= GRAB_CREEP_MAX_MS)
+    telemetry.log("CLAW", "pickup timed out - closing anyway");
   claw.close();
   pros::delay(GRIP_MS);
   return holding();
@@ -1027,18 +1153,21 @@ void skillsV2() {
   // Level 3: the combo on the diagonal, round goal 1's north side
   backOff(BACK_OFF_IN);
   readyToGrab();
+  liftTo(-DIAGONAL_GRAB_LOWER);
+  lift.setPivot(ARM_FRONT);  // again: liftTo() drops an arm angle set just before it
   LineOptions via;
   via.chain = true;
   via.vPerIn = DIAGONAL_VIA_V_PER_IN;
   via.chainIn = DIAGONAL_VIA_CHAIN_IN;
   lineDrive(DIAGONAL_VIA_X, DIAGONAL_VIA_Y, bearingTo(DIAGONAL_VIA_X, DIAGONAL_VIA_Y), 0, via);
-  if (grabSensed(DIAGONAL_COMBO_X, DIAGONAL_COMBO_Y, DIAGONAL_GRAB_HEADING, DIAGONAL_GRAB_V)) carryOnto(GOAL_X, GOAL_Y + THIRD_PIN_NORTH_IN, 3);
+  if (grabSensed(DIAGONAL_COMBO_X, DIAGONAL_COMBO_Y, DIAGONAL_GRAB_HEADING, DIAGONAL_GRAB_V, DIAGONAL_GRAB_MORE_IN)) carryOnto(GOAL_X, GOAL_Y + THIRD_PIN_NORTH_IN, 3, 0, THIRD_PIN_FORWARD_IN);
 
   // Levels 4-6: match loads - between the lane point and the stack, straight back and forth
   for (int level = 4; level <= TOP_LEVEL; level++) {
     backOff(LEAVE_STACK_IN, LEAVE_STACK_V_PER_IN);
     if (!grabMatchLoad()) break;
-    stackMatchLoad(GOAL_X, GOAL_Y, level);
+    bool first = level == 4;
+    stackMatchLoad(GOAL_X, GOAL_Y, level, first ? FIRST_LOAD_FORWARD_IN : 0, first ? FIRST_LOAD_LEFT_IN : 0);
   }
   goal2TogglePark();
 }
