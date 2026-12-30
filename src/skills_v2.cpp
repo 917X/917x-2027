@@ -134,7 +134,7 @@ constexpr double LIFT_OFFSET = 100;
 // tilted down too much on the real robot
 constexpr double ARM_FRONT = 50;
 constexpr double ARM_PRELOAD = 42;  // the same for the first pin, a little lower
-constexpr double ARM_WALL_PIN = 107;  // the same scoring the wall pin (level 2), a little higher
+constexpr double ARM_WALL_PIN = 75;  // the same scoring the wall pin (level 2), a little higher
 // The opening's swing from the back stop to the front, out of 127 (Lift's own is 50).  Too low, the arm stops on the way
 // over and homing takes that for the front stop: every arm angle after it is off
 constexpr int ARM_SWING_POWER = 35;
